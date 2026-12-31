@@ -16,9 +16,11 @@ export function RetentionPage() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [busy, setBusy] = useState(false);
 
+  const isAutoMode = room?.rules?.auctioneerMode === 'auto';
   const activeTeam =
-    franchises.find((f) => String(f._id) === String(isOrganizer ? selectedFranchiseId || franchises[0]?._id : myFranchise?._id)) ||
-    null;
+    franchises.find(
+      (f) => String(f._id) === String(isOrganizer && !isAutoMode ? selectedFranchiseId || franchises[0]?._id : myFranchise?._id)
+    ) || null;
 
   useEffect(() => {
     if (!activeTeam) return;
@@ -159,7 +161,7 @@ export function RetentionPage() {
         <section className="lg:col-span-7 rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-display text-2xl font-bold text-white">Select Retention Candidates</h2>
-            {isOrganizer && (
+            {isOrganizer && !isAutoMode && (
               <select
                 value={activeTeam?._id || ''}
                 onChange={(e) => {

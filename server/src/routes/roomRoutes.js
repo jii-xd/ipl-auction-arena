@@ -5,11 +5,13 @@ import { authenticate, requireOrganizer, requireRole, requireRoomAccess } from '
 import { asyncRoute } from '../middleware/errorHandler.js';
 import {
   acceptBid,
+  autoPickAndStartNextPlayer,
   correctAuctionError,
   executeRTM,
   nominatePlayer,
   pauseAuction,
   resumeAuction,
+  scheduleAutoNextPlayer,
   settleCurrentPlayer,
   startAuction
 } from '../services/auctionService.js';
@@ -444,6 +446,9 @@ export function createRoomRouter(emitter) {
       }
       const result = await executeRTM(req.room._id, targetFranchiseId, req.user._id);
       notifyRoom(req.room._id, 'auction:settled', result);
+      if (req.room.rules?.auctioneerMode === 'auto') {
+        scheduleAutoNextPlayer(req.room._id, emitter, 3000);
+      }
       res.json(result);
     })
   );
@@ -493,6 +498,9 @@ export function createRoomRouter(emitter) {
     requireOrganizer,
     asyncRoute(async (req, res) => {
       const room = await transitionRoomPhase(req.room._id, req.params.phase, req.user._id);
+      if (room.rules?.auctioneerMode === 'auto' && ['main', 'recall'].includes(room.status)) {
+        await autoPickAndStartNextPlayer(room._id, req.user._id);
+      }
       notifyRoom(req.room._id, 'room:phase', { status: room.status });
       res.json(room);
     })

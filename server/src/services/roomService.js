@@ -412,8 +412,8 @@ export async function claimFranchise(roomId, franchiseId, userId, actorName = ''
     const room = await AuctionRoom.findById(roomId).session(session);
     if (!room) throw fail('Room not found', 404);
 
-    if (room.organizer.equals(userId)) {
-      throw fail('The organizer conducts the auction and cannot pick a team', 403);
+    if (room.organizer.equals(userId) && room.rules?.auctioneerMode !== 'auto') {
+      throw fail('In manual mode, the organizer conducts the auction and cannot pick a team', 403);
     }
 
     const existingOwn = await Franchise.findOne({

@@ -274,8 +274,9 @@ export function AuctionPoolPage() {
                   </td>
                   {isOrganizer && (
                     <td className="px-4 py-3 text-right space-x-2">
-                      {((room?.status === 'main' && p.status === 'available') ||
-                        (room?.status === 'recall' && p.status === 'unsold' && p.history?.some((h) => h.recallEligible))) &&
+                      {room?.rules?.auctioneerMode !== 'auto' &&
+                        ((room?.status === 'main' && p.status === 'available') ||
+                          (room?.status === 'recall' && p.status === 'unsold' && p.history?.some((h) => h.recallEligible))) &&
                         !room?.auction?.poolEntry && (
                           <button
                             type="button"

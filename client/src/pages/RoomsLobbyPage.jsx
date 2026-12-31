@@ -22,6 +22,7 @@ export function RoomsLobbyPage() {
   const [newRoom, setNewRoom] = useState({
     hostName: user?.name || '',
     name: 'IPL Mega Auction 2025',
+    auctioneerMode: 'auto',
     isPublic: true,
     seedStandardTeams: true,
     seedSamplePlayers: true,
@@ -114,6 +115,7 @@ export function RoomsLobbyPage() {
         seedStandardTeams: newRoom.seedStandardTeams,
         seedSamplePlayers: newRoom.seedSamplePlayers,
         rules: {
+          auctioneerMode: newRoom.auctioneerMode,
           initialPurse: Number(newRoom.initialPurseCr) * CRORE,
           minSquad: Number(newRoom.minSquad),
           maxSquad: Number(newRoom.maxSquad),
@@ -205,6 +207,39 @@ export function RoomsLobbyPage() {
               <span className="text-[11px] text-slate-400">Demo code: <strong className="text-white">ARENA25</strong></span>
             </div>
 
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-slate-300 block">Auctioneer Mode</span>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setNewRoom({ ...newRoom, auctioneerMode: 'auto' })}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    newRoom.auctioneerMode === 'auto'
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-slate-700 bg-slate-950 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-white">1. Automated Auctioneer</div>
+                  <p className="mt-1 text-[11px] text-slate-300 leading-snug">
+                    Randomly picks players set-by-set & runs auto-timer. Host can also pick 1 team & bid, and Start/Pause/Resume.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewRoom({ ...newRoom, auctioneerMode: 'manual' })}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    newRoom.auctioneerMode === 'manual'
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-slate-700 bg-slate-950 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-white">2. Manual Auctioneer</div>
+                  <p className="mt-1 text-[11px] text-slate-300 leading-snug">
+                    Host conducts the auction manually (chooses players, marks SOLD/UNSOLD) and does not pick a team.
+                  </p>
+                </button>
+              </div>
+            </div>
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="text-xs text-slate-300">Your Nickname (optional)</span>
@@ -301,6 +336,39 @@ export function RoomsLobbyPage() {
             className="w-full max-w-lg rounded-2xl border border-slate-700 bg-[#0f172a] p-6 space-y-4 shadow-2xl"
           >
             <h3 className="font-display text-2xl font-bold text-white">Host New Auction Room</h3>
+            <div className="space-y-2">
+              <span className="text-xs font-semibold text-slate-300 block">Auctioneer Mode</span>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setNewRoom({ ...newRoom, auctioneerMode: 'auto' })}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    newRoom.auctioneerMode === 'auto'
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-slate-700 bg-slate-950 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-white">1. Automated Auctioneer</div>
+                  <p className="mt-1 text-[11px] text-slate-300 leading-snug">
+                    Randomly picks players set-by-set & runs auto-timer. Host can also pick 1 team & bid, and Start/Pause/Resume.
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewRoom({ ...newRoom, auctioneerMode: 'manual' })}
+                  className={`rounded-xl border p-3 text-left transition ${
+                    newRoom.auctioneerMode === 'manual'
+                      ? 'border-emerald-400 bg-emerald-500/15'
+                      : 'border-slate-700 bg-slate-950 hover:border-slate-500'
+                  }`}
+                >
+                  <div className="text-xs font-bold text-white">2. Manual Auctioneer</div>
+                  <p className="mt-1 text-[11px] text-slate-300 leading-snug">
+                    Host conducts the auction manually (chooses players, marks SOLD/UNSOLD) and does not pick a team.
+                  </p>
+                </button>
+              </div>
+            </div>
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
                 <span className="text-xs text-slate-300">Room Name</span>

@@ -13,10 +13,13 @@ import { fail } from '../utils/errors.js';
 import { runAtomic, sessionOpt } from '../utils/transaction.js';
 import { recordAudit } from './auditService.js';
 
-export async function nominatePlayer(roomId, poolEntryId, actorId) {
+export async function nominatePlayer(roomId, poolEntryId, actorId, { allowInAuto = false } = {}) {
   return runAtomic(async (session) => {
     const room = await AuctionRoom.findById(roomId).session(session);
     if (!room) throw fail('Room not found', 404);
+    if (room.rules?.auctioneerMode === 'auto' && !allowInAuto) {
+      throw fail('Manual player nomination is disabled in Automated Auctioneer mode', 400);
+    }
     if (!['main', 'recall'].includes(room.status)) {
       throw fail('Open Main Auction or Recall Round before nominating players', 400);
     }
@@ -119,6 +122,11 @@ export async function nominatePlayer(roomId, poolEntryId, actorId) {
 }
 
 export async function startAuction(roomId, actorId) {
+  const roomPre = await AuctionRoom.findById(roomId).lean();
+  if (roomPre?.rules?.auctioneerMode === 'auto' && !roomPre.auction?.poolEntry) {
+    return autoPickAndStartNextPlayer(roomId, actorId);
+  }
+
   return runAtomic(async (session) => {
     const room = await AuctionRoom.findById(roomId).session(session);
     if (!room) throw fail('Room not found', 404);
@@ -838,6 +846,201 @@ export async function executeRTM(roomId, franchiseId, actorId) {
       price
     };
   }, `room:${roomId}`);
+}
+
+/**
+ * Automated Auctioneer: picks a random eligible player from the earliest non-empty set
+ * and immediately opens live bidding with the room countdown clock.
+ */
+export async function autoPickAndStartNextPlayer(roomId, actorId = null) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) return null;
+    if (room.rules?.auctioneerMode !== 'auto') return null;
+    if (!['main', 'recall'].includes(room.status)) return null;
+    if (room.auction?.poolEntry || room.auction?.state === 'live' || room.auction?.state === 'paused') {
+      return null;
+    }
+
+    const round = room.status === 'recall' ? 'recall' : 'main';
+    let candidates = [];
+
+    if (round === 'main') {
+      candidates = await AuctionPool.find({ room: roomId, status: 'available' })
+        .populate('player')
+        .session(session);
+    } else {
+      if (room.recallClosed) return null;
+      const eligibleUnsold = await UnsoldPlayer.find({
+        room: roomId,
+        addedToUnsoldPool: true,
+        recalled: false
+      }).session(session);
+      const eligibleIds = eligibleUnsold.map((u) => u.poolEntry);
+      if (eligibleIds.length) {
+        candidates = await AuctionPool.find({
+          _id: { $in: eligibleIds },
+          room: roomId,
+          status: 'unsold'
+        })
+          .populate('player')
+          .session(session);
+      }
+    }
+
+    if (!candidates.length) {
+      return { completedPool: true };
+    }
+
+    // Group by configured set order and pick randomly from the earliest non-empty set
+    const setOrder = room.rules?.sets || [];
+    let chosenSetPool = [];
+    for (const setName of setOrder) {
+      const inSet = candidates.filter((c) => c.set === setName);
+      if (inSet.length) {
+        chosenSetPool = inSet;
+        break;
+      }
+    }
+    if (!chosenSetPool.length) {
+      chosenSetPool = candidates;
+    }
+
+    const entry = chosenSetPool[Math.floor(Math.random() * chosenSetPool.length)];
+    if (round === 'recall') {
+      const unsoldRec = await UnsoldPlayer.findOne({ room: roomId, poolEntry: entry._id }).session(session);
+      if (unsoldRec) {
+        unsoldRec.recalled = true;
+        unsoldRec.recallOutcome = 'nominated';
+        await unsoldRec.save(sessionOpt(session));
+        entry.basePrice = unsoldRec.recallBasePrice;
+      }
+      entry.recallAttempted = true;
+    }
+
+    const now = new Date();
+    const durationMs = (room.rules.timerSeconds || 15) * 1000;
+    const endsAt = new Date(now.getTime() + durationMs);
+
+    const [auctionSession] = await AuctionSession.create(
+      [
+        {
+          room: roomId,
+          round,
+          poolEntry: entry._id,
+          player: entry.player._id,
+          startingPrice: entry.basePrice,
+          currentPrice: entry.basePrice,
+          leadingFranchise: null,
+          state: 'live',
+          startedAt: now,
+          endsAt,
+          nominatedBy: actorId || room.organizer
+        }
+      ],
+      sessionOpt(session)
+    );
+
+    entry.status = 'active';
+    entry.history.push({
+      type: 'nominated',
+      round,
+      price: entry.basePrice,
+      note: `Auto-selected randomly from ${entry.set}`,
+      at: now
+    });
+    await entry.save(sessionOpt(session));
+
+    room.auction = {
+      sessionId: auctionSession._id,
+      round,
+      state: 'live',
+      poolEntry: entry._id,
+      player: entry.player._id,
+      price: entry.basePrice,
+      leader: null,
+      bids: [],
+      startedAt: now,
+      endsAt,
+      remainingMs: durationMs
+    };
+    await room.save(sessionOpt(session));
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId || room.organizer,
+        actorRole: 'system',
+        action: 'player.auto-nominated',
+        targetType: 'AuctionPool',
+        targetId: entry._id,
+        details: { playerName: entry.player.name, set: entry.set, basePrice: entry.basePrice, round }
+      },
+      session
+    );
+
+    return room.auction;
+  }, `room:${roomId}`);
+}
+
+const pendingAutoNextTimers = new Set();
+
+export function scheduleAutoNextPlayer(roomId, emitter, delayMs = 3000) {
+  const key = String(roomId);
+  if (pendingAutoNextTimers.has(key)) return;
+  pendingAutoNextTimers.add(key);
+
+  setTimeout(async () => {
+    try {
+      const result = await autoPickAndStartNextPlayer(roomId);
+      if (result && !result.completedPool) {
+        emitter?.emitRoomState(roomId, 'auction:nominated', { auto: true });
+      } else {
+        emitter?.emitRoomState(roomId, 'state:dirty');
+      }
+    } catch (err) {
+      console.error('[AutoAuctioneer Next Error]', err);
+    } finally {
+      pendingAutoNextTimers.delete(key);
+    }
+  }, delayMs);
+}
+
+export function startAutoAuctionLoop(emitter) {
+  const intervalId = setInterval(async () => {
+    try {
+      const now = new Date();
+      const expiredRooms = await AuctionRoom.find({
+        'rules.auctioneerMode': 'auto',
+        status: { $in: ['main', 'recall'] },
+        'auction.state': 'live',
+        'auction.endsAt': { $lte: now }
+      })
+        .select('_id organizer auction.leader')
+        .lean();
+
+      for (const rm of expiredRooms) {
+        const key = String(rm._id);
+        if (pendingAutoNextTimers.has(key)) continue;
+
+        try {
+          const outcome = rm.auction?.leader ? 'sold' : 'unsold';
+          const settled = await settleCurrentPlayer(rm._id, rm.organizer, {
+            outcome,
+            addToUnsold: outcome === 'unsold'
+          });
+          emitter?.emitRoomState(rm._id, 'auction:settled', settled);
+          scheduleAutoNextPlayer(rm._id, emitter, 3000);
+        } catch {
+          // Ignore transient lock contention; next tick will handle
+        }
+      }
+    } catch (err) {
+      console.error('[AutoAuctioneer Tick Error]', err);
+    }
+  }, 1000);
+
+  return () => clearInterval(intervalId);
 }
 
 export async function correctAuctionError(roomId, actorId, { type, note }) {

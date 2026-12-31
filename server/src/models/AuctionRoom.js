@@ -34,6 +34,7 @@ const auctionRoomSchema = new Schema(
       index: true
     },
     rules: {
+      auctioneerMode: { type: String, enum: ['manual', 'auto'], default: 'manual' },
       initialPurse: { type: Number, default: DEFAULT_INITIAL_PURSE },
       minSquad: { type: Number, default: 11 },
       maxSquad: { type: Number, default: 25 },

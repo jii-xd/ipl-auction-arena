@@ -35,9 +35,12 @@ function RoomShellInner() {
   const [dismissedPicker, setDismissedPicker] = useState(false);
   const [busySeat, setBusySeat] = useState(false);
 
-  // Prompt non-organizer participants to pick 1 of the available teams on room entry
+  const isAutoMode = room?.rules?.auctioneerMode === 'auto';
+  const canPickTeam = Boolean(room) && (!isOrganizer || isAutoMode);
+
+  // Prompt participants (and host in automated mode) to pick 1 of the available teams on room entry
   const shouldShowTeamPicker =
-    Boolean(room) && !isOrganizer && !myFranchise && franchises.some((f) => !f.owner) && (teamPickerOpen || !dismissedPicker);
+    canPickTeam && !myFranchise && franchises.some((f) => !f.owner) && (teamPickerOpen || !dismissedPicker);
 
   if (error) {
     return (
@@ -209,12 +212,17 @@ function RoomShellInner() {
                 <div className="flex items-center gap-2">
                   <h2 className="font-display text-xl font-bold text-white truncate">{room.name}</h2>
                   <StatusBadge status={room.status} />
+                  <span className="hidden md:inline-block rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-slate-300">
+                    {isAutoMode ? 'Auto Auctioneer' : 'Manual Auctioneer'}
+                  </span>
                 </div>
                 <p className="text-[11px] text-slate-400 truncate">
                   {myFranchise
-                    ? `Playing as: ${myFranchise.name}`
+                    ? `Playing as: ${myFranchise.name}${isOrganizer ? ' (Host · Start/Pause)' : ''}`
                     : isOrganizer
-                      ? 'Organizer / Auctioneer Controls Active'
+                      ? isAutoMode
+                        ? 'Host Controls Active — Pick 1 team to play'
+                        : 'Organizer / Auctioneer Controls Active'
                       : 'Spectator View — Pick an available team to bid'}
                 </p>
               </div>
@@ -222,7 +230,7 @@ function RoomShellInner() {
           </div>
 
           <div className="flex items-center gap-2.5">
-            {!isOrganizer && (
+            {canPickTeam && (
               myFranchise ? (
                 <button
                   type="button"

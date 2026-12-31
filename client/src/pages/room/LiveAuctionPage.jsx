@@ -24,6 +24,7 @@ export function LiveAuctionPage() {
   const [secondsLeft, setSecondsLeft] = useState(null);
 
   const activeEntry = room?.auction?.activeEntry || null;
+  const isAutoMode = room?.rules?.auctioneerMode === 'auto';
   const auctionState = room?.auction?.state || 'idle';
   const hasLeader = Boolean(room?.auction?.leader);
   const currentPrice = room?.auction?.price || activeEntry?.basePrice || 0;
@@ -314,6 +315,8 @@ export function LiveAuctionPage() {
                       <Play size={15} /> Resume
                     </button>
                   )}
+                  {!isAutoMode && (
+                    <>
                   <button
                     type="button"
                     disabled={busy || !hasLeader || auctionState === 'idle'}
@@ -365,6 +368,13 @@ export function LiveAuctionPage() {
                   >
                     Cancel Nomination
                   </button>
+                    </>
+                  )}
+                  {isAutoMode && (
+                    <span className="ml-auto self-center text-[11px] text-slate-400">
+                      Automated Auctioneer active — settles automatically when clock hits 0s
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -381,7 +391,17 @@ export function LiveAuctionPage() {
               </p>
 
               {isOrganizer && ['main', 'recall'].includes(room?.status) && (
-                <div className="max-w-md mx-auto pt-2 flex flex-col sm:flex-row gap-2">
+                isAutoMode ? (
+                  <button
+                    type="button"
+                    disabled={busy || upcomingPlayers.length === 0}
+                    onClick={() => runOrganizerAction('auction/start', {}, 'Random player picked by Automated Auctioneer!')}
+                    className="rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40 inline-flex items-center gap-1.5"
+                  >
+                    <Radio size={15} /> Draw Next Random Player
+                  </button>
+                ) : (
+                  <div className="max-w-md mx-auto pt-2 flex flex-col sm:flex-row gap-2">
                   <select
                     value={selectedPoolId}
                     onChange={(e) => setSelectedPoolId(e.target.value)}
@@ -421,6 +441,7 @@ export function LiveAuctionPage() {
                     Nominate
                   </button>
                 </div>
+                )
               )}
 
               {isOrganizer && !['main', 'recall'].includes(room?.status) && (
@@ -570,7 +591,7 @@ export function LiveAuctionPage() {
                     : 'Claim any open franchise below to bid live, or stay in Spectator mode.'}
                 </p>
               </div>
-              {!isOrganizer && franchises.length > 0 && (
+              {(!isOrganizer || isAutoMode) && franchises.length > 0 && (
                 <div className="grid grid-cols-2 gap-2 pt-1 max-h-56 overflow-y-auto pr-1">
                   {franchises.map((f) => {
                     const taken = Boolean(f.owner);

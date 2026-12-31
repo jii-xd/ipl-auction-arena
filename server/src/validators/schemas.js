@@ -29,6 +29,7 @@ const quickBidItemSchema = z.object({
 });
 
 export const roomRulesPatchSchema = z.object({
+  auctioneerMode: z.enum(['manual', 'auto']).optional(),
   initialPurse: z.number().int().positive().optional(),
   minSquad: z.number().int().min(1).max(25).optional(),
   maxSquad: z.number().int().min(11).max(30).optional(),

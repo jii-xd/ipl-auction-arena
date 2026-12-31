@@ -674,3 +674,70 @@ test('guest players can join by room code without login, claim an available team
   assert.equal(rtmRes.data.rtm, true);
   assert.equal(rtmRes.data.franchise.shortName, 'CSK');
 });
+
+test('automated auctioneer mode lets host pick a team, blocks manual player selection, and draws randomly by set', async () => {
+  const autoHost = await req('/auth/guest', {
+    method: 'POST',
+    body: { name: 'Auto Host', role: 'organizer' }
+  });
+  const hostToken = autoHost.data.token;
+
+  const hosted = await req('/rooms', {
+    method: 'POST',
+    token: hostToken,
+    body: {
+      name: 'Auto Auctioneer Room',
+      isPublic: true,
+      seedStandardTeams: true,
+      seedSamplePlayers: true,
+      rules: { auctioneerMode: 'auto' }
+    }
+  });
+  assert.equal(hosted.status, 201);
+  const room = hosted.data;
+  assert.equal(room.rules.auctioneerMode, 'auto');
+
+  let snap = (await req(`/rooms/${room._id}`, { token: hostToken })).data;
+  const rcb = snap.franchises.find((f) => f.shortName === 'RCB');
+
+  // Host CAN pick a team in Automated Auctioneer mode
+  const hostClaim = await req(`/rooms/${room._id}/franchises/${rcb._id}/claim`, {
+    method: 'POST',
+    token: hostToken
+  });
+  assert.equal(hostClaim.status, 200);
+
+  // Transitioning to main auto-picks a random player from Set 1 (Marquee Players) & starts live bidding
+  const mainOpen = await req(`/rooms/${room._id}/transitions/main`, {
+    method: 'POST',
+    token: hostToken
+  });
+  assert.equal(mainOpen.status, 200);
+
+  snap = (await req(`/rooms/${room._id}`, { token: hostToken })).data;
+  const active = snap.room.auction.activeEntry;
+  assert.ok(active);
+  assert.equal(snap.room.auction.state, 'live');
+  assert.equal(active.set, 'Marquee Players');
+
+  // Manual player nomination is blocked in auto mode
+  const anyAvailable = snap.players.find((p) => p.status === 'available');
+  const manualNomAttempt = await req(`/rooms/${room._id}/nominate`, {
+    method: 'POST',
+    token: hostToken,
+    body: { poolEntryId: anyAvailable._id }
+  });
+  assert.equal(manualNomAttempt.status, 400);
+
+  // Host can pause and resume
+  assert.equal((await req(`/rooms/${room._id}/auction/pause`, { method: 'POST', token: hostToken })).status, 200);
+  assert.equal((await req(`/rooms/${room._id}/auction/resume`, { method: 'POST', token: hostToken })).status, 200);
+
+  // Host can place a bid with their picked team (RCB)
+  const hostBid = await req(`/rooms/${room._id}/bids`, {
+    method: 'POST',
+    token: hostToken,
+    body: { playerId: active.playerId, amount: active.basePrice, requestId: crypto.randomUUID() }
+  });
+  assert.equal(hostBid.status, 200);
+});

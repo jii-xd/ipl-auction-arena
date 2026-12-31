@@ -51,6 +51,7 @@ export const DEFAULT_XI_CONSTRAINTS = {
 };
 
 export const DEFAULT_ROOM_RULES = {
+  auctioneerMode: 'manual',
   initialPurse: DEFAULT_INITIAL_PURSE,
   minSquad: 11,
   maxSquad: 25,
