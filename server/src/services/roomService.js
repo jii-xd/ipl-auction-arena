@@ -296,8 +296,8 @@ export async function updateRoomRules(roomId, patch, actorId) {
     throw fail('Minimum squad size cannot exceed maximum squad size', 400);
   }
 
-  // If still in setup before any spending, sync franchise initialPurse if changed
-  if (patch.initialPurse && room.status === 'setup') {
+  // If in setup or retention before any spending, sync franchise initialPurse if changed
+  if (patch.initialPurse && ['setup', 'retention'].includes(room.status)) {
     const anySpend = await Franchise.exists({
       room: roomId,
       $or: [{ retentionSpend: { $gt: 0 } }, { auctionSpend: { $gt: 0 } }]

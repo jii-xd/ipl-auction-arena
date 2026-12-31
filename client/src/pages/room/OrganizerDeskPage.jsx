@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, Gavel, Plus, RotateCcw, Settings2, ShieldAlert } from 'lucide-react';
 import { TeamLogo } from '../../components/TeamLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -9,6 +9,7 @@ import { CRORE, formatRupees, titleCase } from '../../utils/format.js';
 
 export function OrganizerDeskPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { notify } = useAuth();
   const { room, franchises, players, refresh } = useRoom();
 
@@ -17,6 +18,7 @@ export function OrganizerDeskPage() {
   const [assignEmail, setAssignEmail] = useState({});
   const [correctionNote, setCorrectionNote] = useState('');
   const [rulesForm, setRulesForm] = useState({
+    auctioneerMode: room?.rules?.auctioneerMode || 'manual',
     initialPurseCr: Math.round((room?.rules?.initialPurse || 150 * CRORE) / CRORE),
     minSquad: room?.rules?.minSquad ?? 11,
     maxSquad: room?.rules?.maxSquad ?? 25,
@@ -25,16 +27,34 @@ export function OrganizerDeskPage() {
     trading: room?.rules?.trading ?? true,
     allowCashOnlyTrades: room?.rules?.allowCashOnlyTrades ?? true,
     requireOrganizerTradeApproval: room?.rules?.requireOrganizerTradeApproval ?? true,
-    rtmEnabled: room?.rules?.rtmEnabled ?? false,
+    rtmEnabled: room?.rules?.rtmEnabled ?? true,
     quickBids: room?.rules?.quickBids || []
   });
 
-  const runAction = async (fn, successMsg) => {
+  useEffect(() => {
+    if (!room?.rules) return;
+    setRulesForm({
+      auctioneerMode: room.rules.auctioneerMode || 'manual',
+      initialPurseCr: Math.round((room.rules.initialPurse || 150 * CRORE) / CRORE),
+      minSquad: room.rules.minSquad ?? 11,
+      maxSquad: room.rules.maxSquad ?? 25,
+      maxOverseas: room.rules.maxOverseas ?? 8,
+      timerSeconds: room.rules.timerSeconds ?? 15,
+      trading: room.rules.trading ?? true,
+      allowCashOnlyTrades: room.rules.allowCashOnlyTrades ?? true,
+      requireOrganizerTradeApproval: room.rules.requireOrganizerTradeApproval ?? true,
+      rtmEnabled: room.rules.rtmEnabled ?? true,
+      quickBids: room.rules.quickBids || []
+    });
+  }, [room?.updatedAt]);
+
+  const runAction = async (fn, successMsg, redirectTo = null) => {
     setBusy(true);
     try {
       await fn();
       if (successMsg) notify(successMsg);
       await refresh();
+      if (redirectTo) navigate(redirectTo);
     } catch (err) {
       notify(getErrorMessage(err, 'Action failed'), 'error');
     } finally {
@@ -47,6 +67,7 @@ export function OrganizerDeskPage() {
     runAction(
       () =>
         api.patch(`/rooms/${id}/rules`, {
+          auctioneerMode: rulesForm.auctioneerMode,
           initialPurse: Number(rulesForm.initialPurseCr) * CRORE,
           minSquad: Number(rulesForm.minSquad),
           maxSquad: Number(rulesForm.maxSquad),
@@ -131,7 +152,13 @@ export function OrganizerDeskPage() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => runAction(() => api.post(`/rooms/${id}/transitions/main`), 'Main auction is now open')}
+              onClick={() =>
+                runAction(
+                  () => api.post(`/rooms/${id}/transitions/main`),
+                  'Main auction is now open!',
+                  `/room/${id}`
+                )
+              }
               className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300"
             >
               2. Open Main Auction
@@ -141,7 +168,13 @@ export function OrganizerDeskPage() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => runAction(() => api.post(`/rooms/${id}/transitions/recall`), 'Single Recall Round opened')}
+              onClick={() =>
+                runAction(
+                  () => api.post(`/rooms/${id}/transitions/recall`),
+                  'Single Recall Round opened!',
+                  `/room/${id}`
+                )
+              }
               className="rounded-xl border border-violet-400/50 bg-violet-500/15 px-4 py-2 text-xs font-bold text-violet-200 hover:bg-violet-500/25"
             >
               3. Open Single Recall Round
@@ -161,7 +194,13 @@ export function OrganizerDeskPage() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => runAction(() => api.post(`/rooms/${id}/transitions/playing-xi`), 'Playing XI submission opened!')}
+              onClick={() =>
+                runAction(
+                  () => api.post(`/rooms/${id}/transitions/playing-xi`),
+                  'Playing XI submission opened!',
+                  `/room/${id}/playing-xi`
+                )
+              }
               className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
             >
               End Auction & Open Playing XI
@@ -186,6 +225,17 @@ export function OrganizerDeskPage() {
           <h2 className="font-display text-2xl font-bold text-white inline-flex items-center gap-2">
             <Settings2 size={18} className="text-emerald-400" /> Auction Rules & Quick Bids
           </h2>
+          <label className="block space-y-1">
+            <span className="text-xs text-slate-300">Auctioneer Mode</span>
+            <select
+              value={rulesForm.auctioneerMode}
+              onChange={(e) => setRulesForm({ ...rulesForm, auctioneerMode: e.target.value })}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            >
+              <option value="auto">Automated Auctioneer (Random player per set · Host can pick a team)</option>
+              <option value="manual">Manual Auctioneer (Host nominates every player · Host has no team)</option>
+            </select>
+          </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <label className="block space-y-1">
               <span className="text-xs text-slate-300">Initial Purse (Cr)</span>
