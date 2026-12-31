@@ -8,7 +8,7 @@ import { TeamLogo } from '../../components/TeamLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { useRoom } from '../../context/RoomContext.jsx';
 import { api, getErrorMessage } from '../../services/api.js';
-import { formatRupees, formatTime, initials, nextIncrement, nextNormalBid, titleCase } from '../../utils/format.js';
+import { formatRupees, formatTime, generateRequestId, initials, nextIncrement, nextNormalBid, titleCase } from '../../utils/format.js';
 
 export function LiveAuctionPage() {
   const { id } = useParams();
@@ -96,7 +96,7 @@ export function LiveAuctionPage() {
         poolEntryId: activeEntry._id,
         amount,
         quick: isQuick,
-        requestId: crypto.randomUUID()
+        requestId: generateRequestId()
       });
       setQuickConfirm(null);
       notify(`Bid accepted at ${formatRupees(amount)}`);
