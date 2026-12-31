@@ -14,6 +14,7 @@ import {
   Menu,
   RotateCcw,
   Settings,
+  Shield,
   ShieldCheck,
   User,
   Users,
@@ -63,6 +64,7 @@ function RoomShellInner() {
 
   const navItems = [
     { to: `/room/${id}`, end: true, icon: Gavel, label: 'Live Auction' },
+    { to: `/room/${id}/squad`, icon: Shield, label: 'Squad' },
     { to: `/room/${id}/franchises`, icon: Users, label: 'Franchises' },
     { to: `/room/${id}/pool`, icon: Layers, label: 'Auction Pool' },
     { to: `/room/${id}/database`, icon: Database, label: 'Master Player DB' },

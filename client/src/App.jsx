@@ -8,6 +8,7 @@ import { ProfileSettingsPage } from './pages/ProfileSettingsPage.jsx';
 import { MasterPlayersPage } from './pages/MasterPlayersPage.jsx';
 import { RoomShell } from './pages/room/RoomShell.jsx';
 import { LiveAuctionPage } from './pages/room/LiveAuctionPage.jsx';
+import { SquadPage } from './pages/room/SquadPage.jsx';
 import { FranchisesPage } from './pages/room/FranchisesPage.jsx';
 import { AuctionPoolPage } from './pages/room/AuctionPoolPage.jsx';
 import { RetentionPage } from './pages/room/RetentionPage.jsx';
@@ -36,6 +37,7 @@ export function App() {
         <Route path="/profile" element={<ProfileSettingsPage />} />
         <Route path="/room/:id" element={<RoomShell />}>
           <Route index element={<LiveAuctionPage />} />
+          <Route path="squad" element={<SquadPage />} />
           <Route path="franchises" element={<FranchisesPage />} />
           <Route path="pool" element={<AuctionPoolPage />} />
           <Route path="database" element={<RoomDatabaseRoute />} />
