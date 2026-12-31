@@ -129,6 +129,11 @@ export function RoomProvider({ roomId, children }) {
   const applyNominatedDelta = useCallback((payload) => {
     const nextAuction = payload?.auction;
     if (!nextAuction) return;
+    if (announcementTimerRef.current) {
+      clearTimeout(announcementTimerRef.current);
+      announcementTimerRef.current = null;
+    }
+    setLastAnnouncement(null);
     const activeEntry = nextAuction.activeEntry || null;
     const activeId = activeEntry ? String(activeEntry._id) : null;
 
@@ -356,7 +361,7 @@ export function RoomProvider({ roomId, children }) {
         notify(`${result.player?.name} marked UNSOLD`, 'error');
       }
       if (announcementTimerRef.current) clearTimeout(announcementTimerRef.current);
-      announcementTimerRef.current = setTimeout(() => setLastAnnouncement(null), 6500);
+      announcementTimerRef.current = setTimeout(() => setLastAnnouncement(null), 2800);
     });
 
     socket.on('room:error', (payload) => {
@@ -458,6 +463,7 @@ export function RoomProvider({ roomId, children }) {
         connected,
         error,
         lastAnnouncement,
+        clearAnnouncement: () => setLastAnnouncement(null),
         serverOffsetMs,
         auctionRedirectEvent,
         needsIdentity: !ready,

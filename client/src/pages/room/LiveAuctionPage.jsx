@@ -22,6 +22,7 @@ export function LiveAuctionPage() {
     myFranchise,
     isOrganizer,
     lastAnnouncement,
+    clearAnnouncement,
     serverOffsetMs,
     submitBid,
     applyAuctionStateDelta,
@@ -187,36 +188,6 @@ export function LiveAuctionPage() {
 
   return (
     <div className="space-y-5">
-      {lastAnnouncement && (
-        <div
-          className={`rounded-2xl border p-4 flex items-center justify-between shadow-lg ${
-            lastAnnouncement.outcome === 'sold'
-              ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-              : 'border-red-500/60 bg-red-500/15 text-red-200'
-          }`}
-        >
-          <div className="flex items-center gap-3">
-            <span
-              className={`rounded-lg px-3 py-1 font-display text-xl font-extrabold uppercase ${
-                lastAnnouncement.outcome === 'sold' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'
-              }`}
-            >
-              {lastAnnouncement.outcome}
-            </span>
-            <div>
-              <div className="font-display text-2xl font-bold text-white">{lastAnnouncement.player?.name}</div>
-              <div className="text-xs">
-                {lastAnnouncement.outcome === 'sold'
-                  ? `Acquired by ${lastAnnouncement.franchise?.name} for ${formatRupees(lastAnnouncement.price)}`
-                  : lastAnnouncement.addedToUnsoldPool
-                    ? 'Added to single recall unsold pool'
-                    : 'Excluded from recall pool'}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="grid xl:grid-cols-12 gap-5">
         {/* Left: Main Player Block */}
         <section className="xl:col-span-8 rounded-2xl border border-slate-800 bg-[#0f172a] p-5 sm:p-6 flex flex-col justify-between">
@@ -435,6 +406,66 @@ export function LiveAuctionPage() {
                       Automated Auctioneer active — settles automatically when clock hits 0s
                     </span>
                   )}
+                </div>
+              )}
+            </div>
+          ) : lastAnnouncement ? (
+            <div
+              className={`my-4 rounded-2xl border p-8 sm:p-10 text-center space-y-4 ${
+                lastAnnouncement.outcome === 'sold'
+                  ? 'border-amber-400/60 bg-amber-500/10 text-amber-100'
+                  : 'border-red-500/60 bg-red-500/10 text-red-100'
+              }`}
+            >
+              <div className="flex justify-center">
+                <span
+                  className={`rounded-xl px-5 py-1.5 font-display text-3xl font-extrabold uppercase tracking-wider shadow ${
+                    lastAnnouncement.outcome === 'sold' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'
+                  }`}
+                >
+                  {lastAnnouncement.outcome}
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <h2 className="font-display text-4xl sm:text-5xl font-extrabold text-white">
+                  {lastAnnouncement.player?.name}
+                </h2>
+                <p className="text-xs text-slate-300">{lastAnnouncement.player?.role}</p>
+              </div>
+
+              {lastAnnouncement.outcome === 'sold' ? (
+                <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-xl border border-amber-400/40 bg-slate-950/70 px-5 py-3">
+                  {lastAnnouncement.franchise && <TeamLogo franchise={lastAnnouncement.franchise} size="md" />}
+                  <div className="text-left">
+                    <div className="text-xs text-slate-400">Acquired By</div>
+                    <div className="text-sm font-bold text-white">{lastAnnouncement.franchise?.name}</div>
+                  </div>
+                  <div className="h-7 w-px bg-slate-800 hidden sm:block" />
+                  <div className="text-left">
+                    <div className="text-xs text-slate-400">Final Price</div>
+                    <div className="font-display text-2xl font-extrabold text-amber-300">
+                      {formatRupees(lastAnnouncement.price)}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-red-200">
+                  {lastAnnouncement.addedToUnsoldPool
+                    ? 'Added to Single Recall Unsold Pool'
+                    : 'Excluded from Recall Pool'}
+                </p>
+              )}
+
+              {!isAutoMode && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={clearAnnouncement}
+                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-slate-300 hover:border-emerald-400 hover:text-white"
+                  >
+                    Continue
+                  </button>
                 </div>
               )}
             </div>
