@@ -1,0 +1,676 @@
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import mongoose from 'mongoose';
+import { connectDB, disconnectDB } from '../config/db.js';
+import { env } from '../config/env.js';
+import { CRORE, LAKH } from '../config/constants.js';
+import { createApp } from '../app.js';
+import {
+  AuctionPool,
+  AuctionRoom,
+  AuctionSession,
+  AuditLog,
+  Bid,
+  Franchise,
+  Player,
+  PlayingXI,
+  PurseTransaction,
+  Retention,
+  TeamEvaluation,
+  Trade,
+  UnsoldPlayer,
+  User
+} from '../models/index.js';
+
+env.jwtSecret = env.jwtSecret || 'test-secret-ipl-auction-arena-key';
+const testDbUri = 'mongodb://127.0.0.1:27017/ipl-auction-arena-test';
+
+let server;
+let baseUrl;
+
+async function req(path, { method = 'GET', token = null, body = undefined } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+
+before(async () => {
+  await connectDB(testDbUri);
+  await Promise.all([
+    User.deleteMany({}),
+    AuctionRoom.deleteMany({}),
+    Franchise.deleteMany({}),
+    Player.deleteMany({}),
+    AuctionPool.deleteMany({}),
+    Retention.deleteMany({}),
+    AuctionSession.deleteMany({}),
+    Bid.deleteMany({}),
+    UnsoldPlayer.deleteMany({}),
+    Trade.deleteMany({}),
+    PurseTransaction.deleteMany({}),
+    PlayingXI.deleteMany({}),
+    TeamEvaluation.deleteMany({}),
+    AuditLog.deleteMany({})
+  ]);
+
+  const app = createApp();
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  baseUrl = `http://127.0.0.1:${addr.port}/api`;
+});
+
+after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await mongoose.connection.dropDatabase();
+  await disconnectDB();
+});
+
+test('full end-to-end auction, auth, isolation, bidding, retention, trades, unsold recall, completion & XI validation', async () => {
+  // 1. Register Organizer, 2 Owners, 1 Spectator
+  const orgRes = await req('/auth/register', {
+    method: 'POST',
+    body: { name: 'Test Org', email: 'org@test.local', password: 'Password123!', role: 'organizer' }
+  });
+  assert.equal(orgRes.status, 201);
+  const orgToken = orgRes.data.token;
+
+  const owner1Res = await req('/auth/register', {
+    method: 'POST',
+    body: { name: 'Owner One', email: 'o1@test.local', password: 'Password123!', role: 'owner' }
+  });
+  const owner2Res = await req('/auth/register', {
+    method: 'POST',
+    body: { name: 'Owner Two', email: 'o2@test.local', password: 'Password123!', role: 'owner' }
+  });
+  const specRes = await req('/auth/register', {
+    method: 'POST',
+    body: { name: 'Spectator', email: 'spec@test.local', password: 'Password123!', role: 'spectator' }
+  });
+  const o1Token = owner1Res.data.token;
+  const o2Token = owner2Res.data.token;
+  const specToken = specRes.data.token;
+
+  // 2. Role authorization & Private Room Isolation
+  const ownerCreateAttempt = await req('/rooms', {
+    method: 'POST',
+    token: o1Token,
+    body: { name: 'Unauthorized Room', isPublic: true }
+  });
+  assert.equal(ownerCreateAttempt.status, 403);
+
+  const roomARes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'Private Test Arena',
+      isPublic: false,
+      rules: { initialPurse: 150 * CRORE, minSquad: 11, maxSquad: 25, maxOverseas: 8 }
+    }
+  });
+  assert.equal(roomARes.status, 201);
+  const roomA = roomARes.data;
+
+  // Private room access denied before joining
+  const deniedSnap = await req(`/rooms/${roomA._id}`, { token: specToken });
+  assert.equal(deniedSnap.status, 403);
+
+  // Join via room code
+  const joined = await req('/rooms/join', {
+    method: 'POST',
+    token: specToken,
+    body: { code: roomA.code }
+  });
+  assert.equal(joined.status, 200);
+  const allowedSnap = await req(`/rooms/${roomA._id}`, { token: specToken });
+  assert.equal(allowedSnap.status, 200);
+
+  // Room B isolation check
+  const roomBRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Second Isolated Room', isPublic: false }
+  });
+  const roomB = roomBRes.data;
+  const isolatedCheck = await req(`/rooms/${roomB._id}`, { token: specToken });
+  assert.equal(isolatedCheck.status, 403);
+
+  // 3. Create 2 Franchises in Room A
+  const f1Res = await req(`/rooms/${roomA._id}/franchises`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Chennai Kings', shortName: 'CK', ownerEmail: 'o1@test.local' }
+  });
+  const f2Res = await req(`/rooms/${roomA._id}/franchises`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Mumbai Stars', shortName: 'MS', ownerEmail: 'o2@test.local' }
+  });
+  assert.equal(f1Res.status, 201);
+  assert.equal(f2Res.status, 201);
+  const f1 = f1Res.data;
+  const f2 = f2Res.data;
+
+  // 4. Add Players (Retention candidates + Auction pool + Overseas + Uncapped)
+  const addPlayer = async (payload) => {
+    const res = await req(`/rooms/${roomA._id}/players`, {
+      method: 'POST',
+      token: orgToken,
+      body: payload
+    });
+    assert.equal(res.status, 201);
+    return res.data.added;
+  };
+
+  // Create 2 retention players for CK (1 capped, 1 uncapped)
+  await addPlayer({ name: 'CK Star', role: 'Batter', nationality: 'India', capped: true, basePrice: 2 * CRORE, previousFranchise: 'CK' });
+  await addPlayer({ name: 'CK Rookie', role: 'Fast bowler', nationality: 'India', capped: false, basePrice: 30 * LAKH, previousFranchise: 'CK' });
+  // Create 1 overseas player + 2 Indian auction players
+  await addPlayer({ name: 'OS Blaster', role: 'All-rounder', nationality: 'Australia', overseas: true, capped: true, basePrice: 95 * LAKH });
+  await addPlayer({ name: 'Unsold Included', role: 'Spinner', nationality: 'India', capped: true, basePrice: 50 * LAKH });
+  await addPlayer({ name: 'Unsold Excluded', role: 'Wicketkeeper', nationality: 'India', capped: true, basePrice: 50 * LAKH });
+
+  // Load previous squads & submit retention for CK (18 Cr + 4 Cr = 22 Cr)
+  const loadSq = await req(`/rooms/${roomA._id}/retention/load-squads`, { method: 'POST', token: orgToken });
+  assert.equal(loadSq.status, 200);
+
+  let snap = (await req(`/rooms/${roomA._id}`, { token: orgToken })).data;
+  const ckStar = snap.players.find((p) => p.name === 'CK Star');
+  const ckRookie = snap.players.find((p) => p.name === 'CK Rookie');
+
+  const retRes = await req(`/rooms/${roomA._id}/retention`, {
+    method: 'POST',
+    token: o1Token,
+    body: { playerIds: [ckStar._id, ckRookie._id] }
+  });
+  assert.equal(retRes.status, 200);
+  assert.equal(retRes.data.totalCost, 22 * CRORE);
+
+  const lockRes = await req(`/rooms/${roomA._id}/retention/lock`, { method: 'POST', token: orgToken });
+  assert.equal(lockRes.status, 200);
+
+  // Open Main Auction
+  const mainRes = await req(`/rooms/${roomA._id}/transitions/main`, { method: 'POST', token: orgToken });
+  assert.equal(mainRes.status, 200);
+
+  // Verify retained player cannot be nominated
+  const retainedNom = await req(`/rooms/${roomA._id}/nominate`, {
+    method: 'POST',
+    token: orgToken,
+    body: { poolEntryId: ckStar._id }
+  });
+  assert.equal(retainedNom.status, 400);
+
+  // 5. Nominate OS Blaster (base 95L) -> Start Bidding
+  snap = (await req(`/rooms/${roomA._id}`, { token: orgToken })).data;
+  const osBlaster = snap.players.find((p) => p.name === 'OS Blaster');
+  assert.equal((await req(`/rooms/${roomA._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: osBlaster._id } })).status, 200);
+  assert.equal((await req(`/rooms/${roomA._id}/auction/start`, { method: 'POST', token: orgToken })).status, 200);
+
+  // Spectator cannot bid
+  const specBid = await req(`/rooms/${roomA._id}/bids`, {
+    method: 'POST',
+    token: specToken,
+    body: { playerId: osBlaster.playerId, amount: 95 * LAKH, requestId: crypto.randomUUID() }
+  });
+  assert.equal(specBid.status, 403);
+
+  // Opening bid at 95L by MS
+  const openBid = await req(`/rooms/${roomA._id}/bids`, {
+    method: 'POST',
+    token: o2Token,
+    body: { playerId: osBlaster.playerId, amount: 95 * LAKH, requestId: crypto.randomUUID() }
+  });
+  assert.equal(openBid.status, 200);
+
+  // Simultaneous bidding race at ₹1 Cr: CK and MS both send 1 Cr concurrently -> ONLY 1 succeeds!
+  const [race1, race2] = await Promise.all([
+    req(`/rooms/${roomA._id}/bids`, {
+      method: 'POST',
+      token: o1Token,
+      body: { playerId: osBlaster.playerId, amount: 1 * CRORE, requestId: crypto.randomUUID() }
+    }),
+    req(`/rooms/${roomA._id}/bids`, {
+      method: 'POST',
+      token: o2Token,
+      body: { playerId: osBlaster.playerId, amount: 1 * CRORE, requestId: crypto.randomUUID() }
+    })
+  ]);
+  const statuses = [race1.status, race2.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+
+  // Quick Bid +₹2 Cr (from ₹1 Cr -> ₹3 Cr)
+  const winnerIsO1 = race1.status === 200;
+  const nextBidderToken = winnerIsO1 ? o2Token : o1Token;
+  const qBid = await req(`/rooms/${roomA._id}/bids`, {
+    method: 'POST',
+    token: nextBidderToken,
+    body: { playerId: osBlaster.playerId, amount: 3 * CRORE, quick: true, requestId: crypto.randomUUID() }
+  });
+  assert.equal(qBid.status, 200);
+  assert.equal(qBid.data.price, 3 * CRORE);
+
+  // Insufficient purse rejection (attempting invalid or disabled quick bid / huge jump)
+  const badQuick = await req(`/rooms/${roomA._id}/bids`, {
+    method: 'POST',
+    token: winnerIsO1 ? o1Token : o2Token,
+    body: { playerId: osBlaster.playerId, amount: 200 * CRORE, quick: true, requestId: crypto.randomUUID() }
+  });
+  assert.equal(badQuick.status, 409);
+
+  // Settle OS Blaster SOLD
+  const soldRes = await req(`/rooms/${roomA._id}/auction/settle`, {
+    method: 'POST',
+    token: orgToken,
+    body: { outcome: 'sold' }
+  });
+  assert.equal(soldRes.status, 200);
+  assert.equal(soldRes.data.outcome, 'sold');
+
+  // 6. Unsold Pool & Single Recall Round Enforcement
+  const unsoldInc = snap.players.find((p) => p.name === 'Unsold Included');
+  const unsoldExc = snap.players.find((p) => p.name === 'Unsold Excluded');
+
+  await req(`/rooms/${roomA._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: unsoldInc._id } });
+  await req(`/rooms/${roomA._id}/auction/start`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${roomA._id}/auction/settle`, { method: 'POST', token: orgToken, body: { outcome: 'unsold', addToUnsold: true } });
+
+  await req(`/rooms/${roomA._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: unsoldExc._id } });
+  await req(`/rooms/${roomA._id}/auction/start`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${roomA._id}/auction/settle`, { method: 'POST', token: orgToken, body: { outcome: 'unsold', addToUnsold: false } });
+
+  // Open Single Recall Round
+  const recallOpen = await req(`/rooms/${roomA._id}/transitions/recall`, { method: 'POST', token: orgToken });
+  assert.equal(recallOpen.status, 200);
+
+  // Excluded unsold player cannot be nominated in recall
+  const excludedNom = await req(`/rooms/${roomA._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: unsoldExc._id } });
+  assert.equal(excludedNom.status, 400);
+
+  // Included unsold player CAN be nominated in recall
+  const includedNom = await req(`/rooms/${roomA._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: unsoldInc._id } });
+  assert.equal(includedNom.status, 200);
+  await req(`/rooms/${roomA._id}/auction/start`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${roomA._id}/bids`, {
+    method: 'POST',
+    token: o1Token,
+    body: { playerId: unsoldInc.playerId, amount: 50 * LAKH, requestId: crypto.randomUUID() }
+  });
+  await req(`/rooms/${roomA._id}/auction/settle`, { method: 'POST', token: orgToken, body: { outcome: 'sold' } });
+
+  // Close recall round
+  assert.equal((await req(`/rooms/${roomA._id}/transitions/close-recall`, { method: 'POST', token: orgToken })).status, 200);
+
+  // Verify no second recall round allowed
+  const secondRecall = await req(`/rooms/${roomA._id}/transitions/recall`, { method: 'POST', token: orgToken });
+  assert.equal(secondRecall.status, 400);
+
+  // 7. Trading: Propose player-plus-cash trade (CK sends CK Rookie + ₹1 Cr to MS for OS Blaster if owned by MS, or vice versa)
+  snap = (await req(`/rooms/${roomA._id}`, { token: orgToken })).data;
+  const f1After = snap.franchises.find((f) => f._id === f1._id);
+  const f2After = snap.franchises.find((f) => f._id === f2._id);
+
+  // Ensure both teams have at least 1 player for trade test
+  if (f2After.players.length > 0 && f1After.players.length > 0) {
+    const tradeRes = await req(`/rooms/${roomA._id}/trades`, {
+      method: 'POST',
+      token: o1Token,
+      body: {
+        type: 'player_plus_cash',
+        toFranchiseId: f2._id,
+        offeredPlayerIds: [f1After.players[0]._id],
+        requestedPlayerIds: [f2After.players[0]._id],
+        cash: 1 * CRORE,
+        cashDirection: 'from_to_to'
+      }
+    });
+    assert.equal(tradeRes.status, 201);
+    const tradeId = tradeRes.data._id;
+
+    // Receiving franchise approves -> awaiting_organizer
+    const recvApprove = await req(`/rooms/${roomA._id}/trades/${tradeId}/decide`, {
+      method: 'POST',
+      token: o2Token,
+      body: { decision: 'approve' }
+    });
+    assert.equal(recvApprove.status, 200);
+    assert.equal(recvApprove.data.status, 'awaiting_organizer');
+
+    // Organizer approves -> executed atomically
+    const orgApprove = await req(`/rooms/${roomA._id}/trades/${tradeId}/decide`, {
+      method: 'POST',
+      token: orgToken,
+      body: { decision: 'approve' }
+    });
+    assert.equal(orgApprove.status, 200);
+    assert.equal(orgApprove.data.status, 'executed');
+  }
+
+  // 8. Auction completion blocked when franchises have < 11 players
+  const blockComplete = await req(`/rooms/${roomA._id}/transitions/playing-xi`, { method: 'POST', token: orgToken });
+  assert.equal(blockComplete.status, 400);
+
+  // 9. Enforce max squad (25), overseas (8), insufficient purse, Playing XI validation & AI Team Evaluation
+  // Top up both squads cleanly via pool entries directly for rapid Playing XI + Limit tests
+  const createBulkPlayers = async (team, count, overseas = false, startIndex = 0) => {
+    const entries = [];
+    for (let i = 0; i < count; i += 1) {
+      const m = await Player.create({
+        name: `${team.shortName}-Squad-${startIndex + i}`,
+        nationality: overseas ? 'Australia' : 'India',
+        overseas,
+        role: i === 0 ? 'Wicketkeeper' : i < 5 ? 'Batter' : i < 8 ? 'All-rounder' : 'Fast bowler',
+        capped: true,
+        defaultBasePrice: 50 * LAKH
+      });
+      const entry = await AuctionPool.create({
+        room: roomA._id,
+        player: m._id,
+        set: 'Batters',
+        order: 100 + startIndex + i,
+        basePrice: 50 * LAKH,
+        originalBasePrice: 50 * LAKH,
+        franchise: team._id,
+        soldPrice: 50 * LAKH,
+        acquiredType: 'auction',
+        status: 'sold'
+      });
+      entries.push(entry._id);
+    }
+    await Franchise.updateOne({ _id: team._id }, { $push: { players: { $each: entries } } });
+    return entries;
+  };
+
+  await createBulkPlayers(f1, 11, false, 1);
+  await createBulkPlayers(f2, 11, false, 20);
+
+  // Now completion to Playing XI succeeds!
+  const xiOpen = await req(`/rooms/${roomA._id}/transitions/playing-xi`, { method: 'POST', token: orgToken });
+  assert.equal(xiOpen.status, 200);
+
+  // Playing XI validation: reject duplicate captain & vice-captain
+  snap = (await req(`/rooms/${roomA._id}`, { token: o1Token })).data;
+  const f1Squad = snap.franchises.find((f) => f._id === f1._id).players;
+  const xiIds = f1Squad.slice(0, 11).map((p) => p._id);
+
+  const invalidXI = await req(`/rooms/${roomA._id}/playing-xi`, {
+    method: 'POST',
+    token: o1Token,
+    body: {
+      players: xiIds,
+      captain: xiIds[0],
+      viceCaptain: xiIds[0],
+      wicketkeeper: xiIds[1]
+    }
+  });
+  assert.equal(invalidXI.status, 400);
+
+  // Valid Playing XI submission
+  const validXI = await req(`/rooms/${roomA._id}/playing-xi`, {
+    method: 'POST',
+    token: o1Token,
+    body: {
+      players: xiIds,
+      captain: xiIds[0],
+      viceCaptain: xiIds[1],
+      wicketkeeper: xiIds[2]
+    }
+  });
+  assert.equal(validXI.status, 200);
+
+  // 10. AI Team Evaluation (16 dimensions, stored in DB)
+  const evalRes = await req(`/rooms/${roomA._id}/evaluations/run`, {
+    method: 'POST',
+    token: orgToken,
+    body: { scope: 'all', target: 'squad' }
+  });
+  assert.equal(evalRes.status, 201);
+  assert.equal(evalRes.data.results.length, 2);
+  assert.equal(evalRes.data.results[0].dimensions.length, 16);
+});
+
+test('max squad (25), overseas limit (8), and insufficient purse reject bids cleanly', async () => {
+  const org = await User.findOne({ email: 'org@test.local' });
+  const o1 = await User.findOne({ email: 'o1@test.local' });
+  const loginOrg = await req('/auth/login', { method: 'POST', body: { email: org.email, password: 'Password123!' } });
+  const loginO1 = await req('/auth/login', { method: 'POST', body: { email: o1.email, password: 'Password123!' } });
+  const orgToken = loginOrg.data.token;
+  const o1Token = loginO1.data.token;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'Limit Enforcement Room',
+      isPublic: true,
+      rules: { initialPurse: 10 * CRORE, minSquad: 11, maxSquad: 25, maxOverseas: 8 }
+    }
+  });
+  const roomId = roomRes.data._id;
+  const fRes = await req(`/rooms/${roomId}/franchises`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Limit Kings', shortName: 'LK', ownerEmail: o1.email }
+  });
+  const team = fRes.data;
+
+  // Give team 8 overseas players
+  const osEntries = [];
+  for (let i = 0; i < 8; i += 1) {
+    const p = await Player.create({ name: `OS-${i}`, nationality: 'England', overseas: true, role: 'Batter' });
+    const entry = await AuctionPool.create({
+      room: roomId,
+      player: p._id,
+      set: 'Batters',
+      order: i,
+      basePrice: 50 * LAKH,
+      originalBasePrice: 50 * LAKH,
+      franchise: team._id,
+      soldPrice: 50 * LAKH,
+      acquiredType: 'auction',
+      status: 'sold'
+    });
+    osEntries.push(entry._id);
+  }
+  await Franchise.updateOne({ _id: team._id }, { $set: { players: osEntries } });
+
+  // Add an overseas player & expensive Indian player to pool
+  const osCandidate = (await req(`/rooms/${roomId}/players`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Blocked Overseas', nationality: 'Australia', overseas: true, role: 'Fast bowler', basePrice: 1 * CRORE }
+  })).data.added;
+
+  const expIndian = (await req(`/rooms/${roomId}/players`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Too Expensive Indian', nationality: 'India', overseas: false, role: 'Batter', basePrice: 12 * CRORE }
+  })).data.added;
+
+  await req(`/rooms/${roomId}/transitions/main`, { method: 'POST', token: orgToken });
+
+  let snap = (await req(`/rooms/${roomId}`, { token: orgToken })).data;
+  const osEntry = snap.players.find((p) => p.name === 'Blocked Overseas');
+  const indEntry = snap.players.find((p) => p.name === 'Too Expensive Indian');
+  assert.ok(osCandidate && expIndian);
+
+  // Test Overseas Limit Rejection
+  await req(`/rooms/${roomId}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: osEntry._id } });
+  await req(`/rooms/${roomId}/auction/start`, { method: 'POST', token: orgToken });
+  const osBid = await req(`/rooms/${roomId}/bids`, {
+    method: 'POST',
+    token: o1Token,
+    body: { playerId: osEntry.playerId, amount: 1 * CRORE, requestId: crypto.randomUUID() }
+  });
+  assert.equal(osBid.status, 400);
+  await req(`/rooms/${roomId}/auction/correct`, { method: 'POST', token: orgToken, body: { type: 'cancel_nomination', note: 'test cleanup' } });
+
+  // Test Insufficient Purse Rejection
+  await req(`/rooms/${roomId}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: indEntry._id } });
+  await req(`/rooms/${roomId}/auction/start`, { method: 'POST', token: orgToken });
+  const poorBid = await req(`/rooms/${roomId}/bids`, {
+    method: 'POST',
+    token: o1Token,
+    body: { playerId: indEntry.playerId, amount: 12 * CRORE, requestId: crypto.randomUUID() }
+  });
+  assert.equal(poorBid.status, 400);
+  await req(`/rooms/${roomId}/auction/correct`, { method: 'POST', token: orgToken, body: { type: 'cancel_nomination', note: 'test cleanup' } });
+
+  // Test Max Squad (25) Rejection even for Indian player
+  const indEntries = [];
+  for (let i = 0; i < 17; i += 1) {
+    const p = await Player.create({ name: `IND-${i}`, nationality: 'India', overseas: false, role: 'Batter' });
+    const entry = await AuctionPool.create({
+      room: roomId,
+      player: p._id,
+      set: 'Batters',
+      order: 20 + i,
+      basePrice: 10 * LAKH,
+      originalBasePrice: 10 * LAKH,
+      franchise: team._id,
+      soldPrice: 10 * LAKH,
+      acquiredType: 'auction',
+      status: 'sold'
+    });
+    indEntries.push(entry._id);
+  }
+  await Franchise.updateOne({ _id: team._id }, { $push: { players: { $each: indEntries } } });
+
+  const affordableInd = (await req(`/rooms/${roomId}/players`, {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Affordable Indian', nationality: 'India', overseas: false, role: 'Batter', basePrice: 20 * LAKH }
+  })).data;
+  assert.ok(affordableInd);
+  snap = (await req(`/rooms/${roomId}`, { token: orgToken })).data;
+  const affEntry = snap.players.find((p) => p.name === 'Affordable Indian');
+
+  await req(`/rooms/${roomId}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: affEntry._id } });
+  await req(`/rooms/${roomId}/auction/start`, { method: 'POST', token: orgToken });
+  const maxSquadBid = await req(`/rooms/${roomId}/bids`, {
+    method: 'POST',
+    token: o1Token,
+    body: { playerId: affEntry.playerId, amount: 20 * LAKH, requestId: crypto.randomUUID() }
+  });
+  assert.equal(maxSquadBid.status, 400);
+});
+
+test('guest players can join by room code without login, claim an available team, and bid', async () => {
+  // Guest host creates room with 10 standard IPL teams
+  const guestOrg = await req('/auth/guest', {
+    method: 'POST',
+    body: { name: 'Guest Host', role: 'organizer' }
+  });
+  assert.equal(guestOrg.status, 201);
+  const hostToken = guestOrg.data.token;
+
+  const hosted = await req('/rooms', {
+    method: 'POST',
+    token: hostToken,
+    body: { name: 'No-Login Room', isPublic: true, seedStandardTeams: true, seedSamplePlayers: true }
+  });
+  assert.equal(hosted.status, 201);
+  const room = hosted.data;
+  assert.equal(room.status, 'retention');
+
+  const hostSnap = (await req(`/rooms/${room._id}`, { token: hostToken })).data;
+  assert.equal(hostSnap.franchises.length, 10);
+  assert.equal(hostSnap.players.length, 500);
+  const poolSquad = hostSnap.players.filter((p) => p.status === 'pool');
+  const mainPool = hostSnap.players.filter((p) => p.status === 'available');
+  assert.equal(poolSquad.length, 241);
+  assert.equal(mainPool.length, 259);
+
+  // Organizer conducts the auction and cannot claim a franchise
+  const orgClaimAttempt = await req(`/rooms/${room._id}/franchises/${hostSnap.franchises[0]._id}/claim`, {
+    method: 'POST',
+    token: hostToken
+  });
+  assert.equal(orgClaimAttempt.status, 403);
+
+  // Two guest players join via room code only (no email/password)
+  const g1 = await req('/auth/guest', { method: 'POST', body: { name: 'Alice' } });
+  const g2 = await req('/auth/guest', { method: 'POST', body: { name: 'Bob' } });
+  await req('/rooms/join', { method: 'POST', token: g1.data.token, body: { code: room.code } });
+  await req('/rooms/join', { method: 'POST', token: g2.data.token, body: { code: room.code } });
+
+  const snap = (await req(`/rooms/${room._id}`, { token: g1.data.token })).data;
+  const csk = snap.franchises.find((f) => f.shortName === 'CSK');
+  assert.ok(csk && !csk.owner);
+
+  // Alice claims CSK; Bob cannot steal CSK; Bob claims MI
+  const claim1 = await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, {
+    method: 'POST',
+    token: g1.data.token
+  });
+  assert.equal(claim1.status, 200);
+
+  const claimConflict = await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, {
+    method: 'POST',
+    token: g2.data.token
+  });
+  assert.equal(claimConflict.status, 409);
+
+  const mi = snap.franchises.find((f) => f.shortName === 'MI');
+  const claimMI = await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, {
+    method: 'POST',
+    token: g2.data.token
+  });
+  assert.equal(claimMI.status, 200);
+
+  // Alice selects a retention player from CSK's current squad
+  const cskPlayers = snap.players.filter((p) => p.previousFranchise === 'CSK');
+  assert.equal(cskPlayers.length, 26);
+  const cskRetain = await req(`/rooms/${room._id}/retention`, {
+    method: 'POST',
+    token: g1.data.token,
+    body: { playerIds: [cskPlayers[0]._id] }
+  });
+  assert.equal(cskRetain.status, 200);
+
+  // Organizer locks retentions & opens main auction (remaining 25 CSK players + all unretained enter available pool)
+  await req(`/rooms/${room._id}/retention/lock`, { method: 'POST', token: hostToken });
+  await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: hostToken });
+
+  const mainSnap = (await req(`/rooms/${room._id}`, { token: g1.data.token })).data;
+  // Retained player is excluded from available auction sets; unretained CSK players enter their exact sets
+  const retainedInSnap = mainSnap.players.find((p) => p._id === cskPlayers[0]._id);
+  assert.equal(retainedInSnap.status, 'retained');
+  assert.equal(
+    mainSnap.players.some((p) => p._id === cskPlayers[0]._id && p.status === 'available'),
+    false
+  );
+  const unretainedCSK = mainSnap.players.find((p) => p.previousFranchise === 'CSK' && p.status === 'available');
+  assert.ok(unretainedCSK);
+  assert.ok(unretainedCSK.set);
+  await req(`/rooms/${room._id}/nominate`, {
+    method: 'POST',
+    token: hostToken,
+    body: { poolEntryId: unretainedCSK._id }
+  });
+  await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: hostToken });
+
+  // Bob (MI) bids on unretained CSK player, and Alice (CSK) exercises RTM!
+  const miBid = await req(`/rooms/${room._id}/bids`, {
+    method: 'POST',
+    token: g2.data.token,
+    body: { playerId: unretainedCSK.playerId, amount: unretainedCSK.basePrice, requestId: crypto.randomUUID() }
+  });
+  assert.equal(miBid.status, 200);
+
+  const rtmRes = await req(`/rooms/${room._id}/auction/rtm`, {
+    method: 'POST',
+    token: g1.data.token
+  });
+  assert.equal(rtmRes.status, 200);
+  assert.equal(rtmRes.data.rtm, true);
+  assert.equal(rtmRes.data.franchise.shortName, 'CSK');
+});

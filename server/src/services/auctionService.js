@@ -1,0 +1,1014 @@
+import {
+  AuctionPool,
+  AuctionResult,
+  AuctionRoom,
+  AuctionSession,
+  Bid,
+  Franchise,
+  PurseTransaction,
+  UnsoldPlayer
+} from '../models/index.js';
+import { formatRupees, nextIncrement, nextNormalBid } from '../utils/currency.js';
+import { fail } from '../utils/errors.js';
+import { runAtomic, sessionOpt } from '../utils/transaction.js';
+import { recordAudit } from './auditService.js';
+
+export async function nominatePlayer(roomId, poolEntryId, actorId) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+    if (!['main', 'recall'].includes(room.status)) {
+      throw fail('Open Main Auction or Recall Round before nominating players', 400);
+    }
+    if (room.auction.poolEntry || room.auction.state === 'live') {
+      throw fail('Settle or cancel the current nominated player before nominating another', 409);
+    }
+
+    const entry = await AuctionPool.findOne({ _id: poolEntryId, room: roomId })
+      .populate('player')
+      .session(session);
+    if (!entry) throw fail('Player not found in this room pool', 404);
+
+    if (entry.status === 'retained') {
+      throw fail('Retained players cannot enter the auction pool', 400);
+    }
+    if (entry.status === 'sold') {
+      throw fail('Sold players can never return to the auction block', 400);
+    }
+
+    const round = room.status === 'recall' ? 'recall' : 'main';
+    if (round === 'main') {
+      if (entry.status !== 'available') {
+        throw fail('Only available players can be nominated in the main auction', 400);
+      }
+    } else {
+      if (room.recallClosed) {
+        throw fail('The single recall round is already closed', 400);
+      }
+      const unsoldRecord = await UnsoldPlayer.findOne({
+        room: roomId,
+        poolEntry: entry._id
+      }).session(session);
+      if (!unsoldRecord || !unsoldRecord.addedToUnsoldPool || unsoldRecord.recalled || entry.status !== 'unsold') {
+        throw fail('Only explicitly added unsold players who have not been recalled can enter the recall round', 400);
+      }
+      unsoldRecord.recalled = true;
+      unsoldRecord.recallOutcome = 'nominated';
+      await unsoldRecord.save(sessionOpt(session));
+      entry.basePrice = unsoldRecord.recallBasePrice;
+      entry.recallAttempted = true;
+    }
+
+    const [auctionSession] = await AuctionSession.create(
+      [
+        {
+          room: roomId,
+          round,
+          poolEntry: entry._id,
+          player: entry.player._id,
+          startingPrice: entry.basePrice,
+          currentPrice: entry.basePrice,
+          leadingFranchise: null,
+          state: 'idle',
+          nominatedBy: actorId
+        }
+      ],
+      sessionOpt(session)
+    );
+
+    entry.status = 'active';
+    entry.history.push({
+      type: 'nominated',
+      round,
+      price: entry.basePrice,
+      note: `Nominated in ${round} round`,
+      at: new Date()
+    });
+    await entry.save(sessionOpt(session));
+
+    room.auction = {
+      sessionId: auctionSession._id,
+      round,
+      state: 'idle',
+      poolEntry: entry._id,
+      player: entry.player._id,
+      price: entry.basePrice,
+      leader: null,
+      bids: [],
+      startedAt: null,
+      endsAt: null,
+      remainingMs: (room.rules.timerSeconds || 15) * 1000
+    };
+    await room.save(sessionOpt(session));
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'player.nominated',
+        targetType: 'AuctionPool',
+        targetId: entry._id,
+        details: { playerName: entry.player.name, basePrice: entry.basePrice, round }
+      },
+      session
+    );
+
+    return { entry, auctionSession };
+  }, `room:${roomId}`);
+}
+
+export async function startAuction(roomId, actorId) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+    if (!room.auction.poolEntry || !room.auction.sessionId) {
+      throw fail('Nominate a player before starting bidding', 400);
+    }
+    if (room.auction.state === 'live') {
+      throw fail('Bidding is already live', 400);
+    }
+
+    const now = new Date();
+    const durationMs = (room.rules.timerSeconds || 15) * 1000;
+    room.auction.state = 'live';
+    room.auction.startedAt = room.auction.startedAt || now;
+    room.auction.endsAt = new Date(now.getTime() + durationMs);
+    room.auction.remainingMs = durationMs;
+    await room.save(sessionOpt(session));
+
+    await AuctionSession.updateOne(
+      { _id: room.auction.sessionId },
+      { $set: { state: 'live', startedAt: room.auction.startedAt, endsAt: room.auction.endsAt } },
+      sessionOpt(session)
+    );
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.started',
+        targetType: 'AuctionSession',
+        targetId: room.auction.sessionId,
+        details: { playerId: room.auction.player, price: room.auction.price }
+      },
+      session
+    );
+
+    return room.auction;
+  }, `room:${roomId}`);
+}
+
+export async function pauseAuction(roomId, actorId) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room || !room.auction.poolEntry) throw fail('No active player nominated', 400);
+    if (room.auction.state !== 'live') throw fail('Auction is not currently live', 400);
+
+    const now = Date.now();
+    const remainingMs = room.auction.endsAt ? Math.max(3000, room.auction.endsAt.getTime() - now) : 10000;
+
+    room.auction.state = 'paused';
+    room.auction.endsAt = null;
+    room.auction.remainingMs = remainingMs;
+    await room.save(sessionOpt(session));
+
+    await AuctionSession.updateOne(
+      { _id: room.auction.sessionId },
+      { $set: { state: 'paused', pausedAt: new Date(), endsAt: null } },
+      sessionOpt(session)
+    );
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.paused',
+        targetType: 'AuctionSession',
+        targetId: room.auction.sessionId,
+        details: { remainingMs }
+      },
+      session
+    );
+
+    return room.auction;
+  }, `room:${roomId}`);
+}
+
+export async function resumeAuction(roomId, actorId) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room || !room.auction.poolEntry) throw fail('No player nominated', 400);
+    if (room.auction.state !== 'paused') throw fail('Auction is not paused', 400);
+
+    const durationMs = room.auction.remainingMs || (room.rules.timerSeconds || 15) * 1000;
+    const endsAt = new Date(Date.now() + durationMs);
+    room.auction.state = 'live';
+    room.auction.endsAt = endsAt;
+    await room.save(sessionOpt(session));
+
+    await AuctionSession.updateOne(
+      { _id: room.auction.sessionId },
+      { $set: { state: 'live', endsAt } },
+      sessionOpt(session)
+    );
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.resumed',
+        targetType: 'AuctionSession',
+        targetId: room.auction.sessionId
+      },
+      session
+    );
+
+    return room.auction;
+  }, `room:${roomId}`);
+}
+
+/**
+ * Atomic, race-safe bid acceptance.
+ * Rejects stale requests, duplicate requestIds, insufficient purse, max squad (25),
+ * overseas limit (8), paused/inactive states, and invalid increment steps.
+ */
+export async function acceptBid({
+  roomId,
+  playerId,
+  poolEntryId,
+  franchiseId,
+  amount,
+  requestId,
+  actorId,
+  quick = false
+}) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room || !['main', 'recall'].includes(room.status) || room.auction.state !== 'live') {
+      throw fail('Auction is not currently accepting bids', 400, 'AUCTION_NOT_LIVE');
+    }
+
+    if (
+      String(room.auction.player) !== String(playerId) ||
+      (poolEntryId && String(room.auction.poolEntry) !== String(poolEntryId))
+    ) {
+      throw fail('This player is no longer active on the block', 409, 'STALE_PLAYER');
+    }
+
+    const duplicate = await Bid.exists({ room: roomId, requestId }).session(session);
+    if (duplicate) {
+      throw fail('Duplicate bid submission ignored', 409, 'DUPLICATE_BID');
+    }
+
+    const [entry, team] = await Promise.all([
+      AuctionPool.findOne({ _id: room.auction.poolEntry, room: roomId })
+        .populate('player')
+        .session(session),
+      Franchise.findOne({ _id: franchiseId, room: roomId }).session(session)
+    ]);
+
+    if (!entry || entry.status !== 'active') {
+      throw fail('Player is not active for bidding', 409, 'PLAYER_INACTIVE');
+    }
+    if (!team) {
+      throw fail('Franchise is not assigned in this room', 403, 'NO_FRANCHISE');
+    }
+
+    if (room.auction.leader && room.auction.leader.equals(team._id)) {
+      throw fail('Your franchise already holds the highest bid', 409, 'ALREADY_LEADING');
+    }
+
+    // Squad & overseas enforcement
+    if (team.players.length >= room.rules.maxSquad) {
+      throw fail(`Squad already has the maximum ${room.rules.maxSquad} players`, 400, 'MAX_SQUAD_REACHED');
+    }
+
+    if (entry.player.overseas && team.players.length > 0) {
+      const teamEntries = await AuctionPool.find({ _id: { $in: team.players } })
+        .populate('player', 'overseas')
+        .session(session);
+      const overseasCount = teamEntries.filter((e) => e.player?.overseas).length;
+      if (overseasCount >= room.rules.maxOverseas) {
+        throw fail(`Overseas player limit of ${room.rules.maxOverseas} has been reached`, 400, 'MAX_OVERSEAS_REACHED');
+      }
+    }
+
+    const hasLeader = Boolean(room.auction.leader);
+    const currentPrice = room.auction.price || entry.basePrice;
+
+    let incrementUsed = 0;
+    if (quick) {
+      const jump = amount - currentPrice;
+      const enabledQuick = (room.rules.quickBids || []).find((q) => q.enabled && q.amount === jump);
+      if (!Number.isInteger(amount) || !enabledQuick) {
+        throw fail('Invalid or disabled quick bid amount (or price changed)', 409, 'INVALID_QUICK_BID');
+      }
+      incrementUsed = jump;
+    } else {
+      const expected = nextNormalBid({
+        currentPrice,
+        basePrice: entry.basePrice,
+        hasLeader
+      });
+      if (!Number.isInteger(amount) || amount !== expected) {
+        throw fail(
+          `Stale or invalid bid amount. Next valid bid is ${formatRupees(expected)}`,
+          409,
+          'INVALID_BID_AMOUNT'
+        );
+      }
+      incrementUsed = hasLeader ? nextIncrement(currentPrice) : 0;
+    }
+
+    const remainingPurse =
+      team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+    if (remainingPurse < amount) {
+      throw fail(
+        `Insufficient purse (${formatRupees(remainingPurse)} remaining for ${formatRupees(amount)} bid)`,
+        400,
+        'INSUFFICIENT_PURSE'
+      );
+    }
+
+    const now = new Date();
+    const durationMs = (room.rules.timerSeconds || 15) * 1000;
+    const endsAt = new Date(now.getTime() + durationMs);
+
+    room.auction.price = amount;
+    room.auction.leader = team._id;
+    room.auction.bids.push({
+      franchise: team._id,
+      amount,
+      isQuickBid: quick,
+      at: now
+    });
+    room.auction.endsAt = endsAt;
+    room.auction.remainingMs = durationMs;
+    await room.save(sessionOpt(session));
+
+    await AuctionSession.updateOne(
+      { _id: room.auction.sessionId },
+      { $set: { currentPrice: amount, leadingFranchise: team._id, endsAt } },
+      sessionOpt(session)
+    );
+
+    const [bid] = await Bid.create(
+      [
+        {
+          room: roomId,
+          auctionSession: room.auction.sessionId,
+          poolEntry: entry._id,
+          player: entry.player._id,
+          franchise: team._id,
+          amount,
+          incrementUsed,
+          isQuickBid: quick,
+          requestId,
+          actor: actorId
+        }
+      ],
+      sessionOpt(session)
+    );
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'owner',
+        action: 'bid.accepted',
+        targetType: 'Bid',
+        targetId: bid._id,
+        details: {
+          playerId: entry.player._id,
+          playerName: entry.player.name,
+          franchiseId: team._id,
+          franchiseName: team.shortName || team.name,
+          amount,
+          quick
+        }
+      },
+      session
+    );
+
+    return {
+      bid: {
+        ...bid.toObject(),
+        franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color }
+      },
+      price: amount,
+      leader: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
+      endsAt
+    };
+  }, `room:${roomId}`);
+}
+
+export async function settleCurrentPlayer(roomId, actorId, { outcome, addToUnsold = false }) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room || !room.auction.poolEntry || !room.auction.sessionId) {
+      throw fail('No nominated player to settle', 400);
+    }
+    if (!['live', 'paused'].includes(room.auction.state)) {
+      throw fail('Start or pause bidding before settling this player', 400);
+    }
+
+    const entry = await AuctionPool.findOne({ _id: room.auction.poolEntry, room: roomId })
+      .populate('player')
+      .session(session);
+    if (!entry || entry.status !== 'active') {
+      throw fail('Active player entry not found', 404);
+    }
+
+    const round = room.auction.round || (room.status === 'recall' ? 'recall' : 'main');
+    const now = new Date();
+    let settledPayload;
+
+    if (outcome === 'sold') {
+      if (!room.auction.leader) {
+        throw fail('Cannot mark SOLD without an accepted bid', 400);
+      }
+
+      const team = await Franchise.findOne({ _id: room.auction.leader, room: roomId }).session(session);
+      if (!team) throw fail('Winning franchise not found', 404);
+
+      if (team.players.length >= room.rules.maxSquad) {
+        throw fail('Winning franchise has reached maximum squad limit', 400);
+      }
+      if (entry.player.overseas && team.players.length > 0) {
+        const teamEntries = await AuctionPool.find({ _id: { $in: team.players } })
+          .populate('player', 'overseas')
+          .session(session);
+        const overseasCount = teamEntries.filter((e) => e.player?.overseas).length;
+        if (overseasCount >= room.rules.maxOverseas) {
+          throw fail('Winning franchise has reached overseas player limit', 400);
+        }
+      }
+
+      const price = room.auction.price;
+      const remaining = team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+      if (remaining < price) {
+        throw fail('Winning franchise no longer has sufficient purse', 400);
+      }
+
+      team.players.push(entry._id);
+      team.auctionSpend += price;
+      await team.save(sessionOpt(session));
+
+      entry.franchise = team._id;
+      entry.soldPrice = price;
+      entry.acquiredType = round === 'recall' ? 'recall' : 'auction';
+      entry.status = 'sold';
+      entry.history.push({
+        type: 'sold',
+        round,
+        price,
+        franchise: team._id,
+        note: `Sold to ${team.name} in ${round} round`,
+        at: now
+      });
+      await entry.save(sessionOpt(session));
+
+      if (round === 'recall') {
+        await UnsoldPlayer.updateOne(
+          { room: roomId, poolEntry: entry._id },
+          { $set: { recallOutcome: 'sold' } },
+          sessionOpt(session)
+        );
+      }
+
+      const balanceAfter = team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+      await PurseTransaction.create(
+        [
+          {
+            room: roomId,
+            franchise: team._id,
+            type: round === 'recall' ? 'recall_buy' : 'auction_buy',
+            amount: -price,
+            balanceAfter,
+            refModel: 'AuctionPool',
+            refId: entry._id,
+            description: `Acquired ${entry.player.name} (${round}) for ${formatRupees(price)}`,
+            actor: actorId
+          }
+        ],
+        sessionOpt(session)
+      );
+
+      await AuctionSession.updateOne(
+        { _id: room.auction.sessionId },
+        {
+          $set: {
+            state: 'settled',
+            outcome: 'sold',
+            winningFranchise: team._id,
+            finalPrice: price,
+            settledAt: now,
+            endsAt: null
+          }
+        },
+        sessionOpt(session)
+      );
+
+      await AuctionResult.create(
+        [
+          {
+            room: roomId,
+            auctionSession: room.auction.sessionId,
+            poolEntry: entry._id,
+            player: entry.player._id,
+            round,
+            outcome: 'sold',
+            winningFranchise: team._id,
+            finalPrice: price,
+            settledBy: actorId
+          }
+        ],
+        sessionOpt(session)
+      );
+
+      await recordAudit(
+        {
+          room: roomId,
+          actor: actorId,
+          actorRole: 'organizer',
+          action: 'player.sold',
+          targetType: 'AuctionPool',
+          targetId: entry._id,
+          details: {
+            playerName: entry.player.name,
+            franchiseName: team.name,
+            shortName: team.shortName,
+            price,
+            round
+          }
+        },
+        session
+      );
+
+      settledPayload = {
+        outcome: 'sold',
+        round,
+        player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
+        franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
+        price
+      };
+    } else {
+      entry.status = 'unsold';
+      entry.history.push({
+        type: 'unsold',
+        round,
+        price: entry.basePrice,
+        recallEligible: round === 'main' ? Boolean(addToUnsold) : false,
+        note:
+          round === 'main'
+            ? addToUnsold
+              ? 'Unsold — added to recall pool'
+              : 'Unsold — excluded from recall pool'
+            : 'Unsold in recall round',
+        at: now
+      });
+      await entry.save(sessionOpt(session));
+
+      if (round === 'main') {
+        await UnsoldPlayer.findOneAndUpdate(
+          { room: roomId, poolEntry: entry._id },
+          {
+            room: roomId,
+            poolEntry: entry._id,
+            player: entry.player._id,
+            addedToUnsoldPool: Boolean(addToUnsold),
+            originalBasePrice: entry.originalBasePrice,
+            recallBasePrice: entry.basePrice,
+            recalled: false,
+            recallOutcome: addToUnsold ? 'pending' : 'excluded',
+            decidedBy: actorId
+          },
+          { upsert: true, new: true, ...(session ? { session } : {}) }
+        );
+      } else {
+        await UnsoldPlayer.updateOne(
+          { room: roomId, poolEntry: entry._id },
+          { $set: { recallOutcome: 'unsold' } },
+          sessionOpt(session)
+        );
+      }
+
+      await AuctionSession.updateOne(
+        { _id: room.auction.sessionId },
+        {
+          $set: {
+            state: 'settled',
+            outcome: 'unsold',
+            winningFranchise: null,
+            finalPrice: 0,
+            settledAt: now,
+            endsAt: null
+          }
+        },
+        sessionOpt(session)
+      );
+
+      await AuctionResult.create(
+        [
+          {
+            room: roomId,
+            auctionSession: room.auction.sessionId,
+            poolEntry: entry._id,
+            player: entry.player._id,
+            round,
+            outcome: 'unsold',
+            winningFranchise: null,
+            finalPrice: 0,
+            settledBy: actorId
+          }
+        ],
+        sessionOpt(session)
+      );
+
+      await recordAudit(
+        {
+          room: roomId,
+          actor: actorId,
+          actorRole: 'organizer',
+          action: 'player.unsold',
+          targetType: 'AuctionPool',
+          targetId: entry._id,
+          details: {
+            playerName: entry.player.name,
+            round,
+            addedToUnsoldPool: round === 'main' ? Boolean(addToUnsold) : false
+          }
+        },
+        session
+      );
+
+      settledPayload = {
+        outcome: 'unsold',
+        round,
+        player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
+        addedToUnsoldPool: round === 'main' ? Boolean(addToUnsold) : false,
+        price: 0
+      };
+    }
+
+    room.auction = {
+      sessionId: null,
+      round,
+      state: 'idle',
+      poolEntry: null,
+      player: null,
+      price: 0,
+      leader: null,
+      bids: [],
+      startedAt: null,
+      endsAt: null,
+      remainingMs: 0
+    };
+    await room.save(sessionOpt(session));
+
+    return settledPayload;
+  }, `room:${roomId}`);
+}
+
+/**
+ * Executes Right To Match (RTM) for an eligible current-squad player during the main auction.
+ */
+export async function executeRTM(roomId, franchiseId, actorId) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+    if (!room.rules.rtmEnabled) throw fail('RTM is not enabled in this room', 400);
+    if (!room.auction.poolEntry || !room.auction.sessionId) {
+      throw fail('No active nominated player for RTM', 400);
+    }
+    if (!['live', 'paused'].includes(room.auction.state)) {
+      throw fail('Start or pause bidding before executing RTM', 400);
+    }
+    if (!room.auction.leader) {
+      throw fail('Another franchise must hold a highest bid before RTM can match it', 400);
+    }
+
+    const entry = await AuctionPool.findOne({ _id: room.auction.poolEntry, room: roomId })
+      .populate('player')
+      .session(session);
+    if (!entry || entry.status !== 'active') throw fail('Active player entry not found', 404);
+
+    const team = await Franchise.findOne({ _id: franchiseId, room: roomId }).session(session);
+    if (!team) throw fail('Franchise not found', 404);
+    if (room.auction.leader.equals(team._id)) {
+      throw fail('Your franchise already holds the highest bid—just mark SOLD', 400);
+    }
+
+    const prevNorm = (entry.previousFranchise || '').trim().toLowerCase();
+    const matchesTeam =
+      prevNorm === (team.shortName || '').toLowerCase() || prevNorm === (team.name || '').toLowerCase();
+    if (!matchesTeam) {
+      throw fail(`${entry.player.name} does not belong to ${team.shortName}'s current squad for RTM`, 400);
+    }
+    if ((team.rtmCardsRemaining || 0) <= 0) {
+      throw fail(`${team.shortName} has no RTM cards remaining`, 400);
+    }
+
+    if (team.players.length >= room.rules.maxSquad) {
+      throw fail(`${team.name} has reached maximum squad limit (${room.rules.maxSquad})`, 400);
+    }
+    if (entry.player.overseas && team.players.length > 0) {
+      const teamEntries = await AuctionPool.find({ _id: { $in: team.players } })
+        .populate('player', 'overseas')
+        .session(session);
+      const overseasCount = teamEntries.filter((e) => e.player?.overseas).length;
+      if (overseasCount >= room.rules.maxOverseas) {
+        throw fail(`${team.name} has reached overseas limit (${room.rules.maxOverseas})`, 400);
+      }
+    }
+
+    const price = room.auction.price;
+    const remaining = team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+    if (remaining < price) {
+      throw fail(`Insufficient purse (${formatRupees(remaining)}) to match ${formatRupees(price)} via RTM`, 400);
+    }
+
+    const now = new Date();
+    team.players.push(entry._id);
+    team.auctionSpend += price;
+    team.rtmCardsRemaining -= 1;
+    await team.save(sessionOpt(session));
+
+    entry.franchise = team._id;
+    entry.soldPrice = price;
+    entry.acquiredType = 'rtm';
+    entry.status = 'sold';
+    entry.history.push({
+      type: 'rtm',
+      round: room.auction.round || 'main',
+      price,
+      franchise: team._id,
+      note: `RTM matched by ${team.shortName}`,
+      at: now
+    });
+    await entry.save(sessionOpt(session));
+
+    const balanceAfter = team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+    await PurseTransaction.create(
+      [
+        {
+          room: roomId,
+          franchise: team._id,
+          type: 'auction_buy',
+          amount: -price,
+          balanceAfter,
+          refModel: 'AuctionPool',
+          refId: entry._id,
+          description: `RTM matched ${entry.player.name} for ${formatRupees(price)}`,
+          actor: actorId
+        }
+      ],
+      sessionOpt(session)
+    );
+
+    await AuctionSession.updateOne(
+      { _id: room.auction.sessionId },
+      {
+        $set: {
+          state: 'settled',
+          outcome: 'sold',
+          winningFranchise: team._id,
+          finalPrice: price,
+          settledAt: now,
+          endsAt: null
+        }
+      },
+      sessionOpt(session)
+    );
+
+    await AuctionResult.create(
+      [
+        {
+          room: roomId,
+          auctionSession: room.auction.sessionId,
+          poolEntry: entry._id,
+          player: entry.player._id,
+          round: room.auction.round || 'main',
+          outcome: 'sold',
+          winningFranchise: team._id,
+          finalPrice: price,
+          settledBy: actorId
+        }
+      ],
+      sessionOpt(session)
+    );
+
+    room.auction = {
+      sessionId: null,
+      round: room.auction.round || 'main',
+      state: 'idle',
+      poolEntry: null,
+      player: null,
+      price: 0,
+      leader: null,
+      bids: [],
+      startedAt: null,
+      endsAt: null,
+      remainingMs: 0
+    };
+    await room.save(sessionOpt(session));
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'player.rtm-sold',
+        targetType: 'AuctionPool',
+        targetId: entry._id,
+        details: { playerName: entry.player.name, franchiseName: team.name, shortName: team.shortName, price }
+      },
+      session
+    );
+
+    return {
+      outcome: 'sold',
+      rtm: true,
+      player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
+      franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
+      price
+    };
+  }, `room:${roomId}`);
+}
+
+export async function correctAuctionError(roomId, actorId, { type, note }) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+
+    if (type === 'cancel_nomination') {
+      if (!room.auction.poolEntry) throw fail('No active nomination to cancel', 400);
+      const entry = await AuctionPool.findById(room.auction.poolEntry).session(session);
+      const round = room.auction.round || 'main';
+      if (entry) {
+        entry.status = round === 'recall' ? 'unsold' : 'available';
+        entry.history.push({ type: 'corrected', round: 'correction', note, at: new Date() });
+        await entry.save(sessionOpt(session));
+      }
+      if (round === 'recall' && entry) {
+        await UnsoldPlayer.updateOne(
+          { room: roomId, poolEntry: entry._id },
+          { $set: { recalled: false, recallOutcome: 'pending' } },
+          sessionOpt(session)
+        );
+      }
+      if (room.auction.sessionId) {
+        await AuctionSession.updateOne(
+          { _id: room.auction.sessionId },
+          { $set: { state: 'cancelled', outcome: 'corrected', endsAt: null } },
+          sessionOpt(session)
+        );
+      }
+      room.auction = {
+        sessionId: null,
+        round,
+        state: 'idle',
+        poolEntry: null,
+        player: null,
+        price: 0,
+        leader: null,
+        bids: [],
+        startedAt: null,
+        endsAt: null,
+        remainingMs: 0
+      };
+      await room.save(sessionOpt(session));
+      await recordAudit({
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.nomination-cancelled',
+        details: { note }
+      }, session);
+      return { corrected: true, type };
+    }
+
+    if (type === 'undo_last_bid') {
+      if (!room.auction.sessionId || !room.auction.bids.length) {
+        throw fail('No accepted bid in the current session to undo', 400);
+      }
+      const lastBid = await Bid.findOne({ room: roomId, auctionSession: room.auction.sessionId })
+        .sort({ createdAt: -1 })
+        .session(session);
+      if (!lastBid) throw fail('No bid record found', 404);
+
+      await Bid.deleteOne({ _id: lastBid._id }, sessionOpt(session));
+      const prevBid = await Bid.findOne({ room: roomId, auctionSession: room.auction.sessionId })
+        .sort({ createdAt: -1 })
+        .session(session);
+      const entry = await AuctionPool.findById(room.auction.poolEntry).session(session);
+
+      room.auction.bids.pop();
+      room.auction.price = prevBid ? prevBid.amount : entry.basePrice;
+      room.auction.leader = prevBid ? prevBid.franchise : null;
+      await room.save(sessionOpt(session));
+
+      await AuctionSession.updateOne(
+        { _id: room.auction.sessionId },
+        { $set: { currentPrice: room.auction.price, leadingFranchise: room.auction.leader } },
+        sessionOpt(session)
+      );
+
+      await recordAudit({
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.bid-undone',
+        details: { undoneAmount: lastBid.amount, restoredPrice: room.auction.price, note }
+      }, session);
+
+      return { corrected: true, type, restoredPrice: room.auction.price };
+    }
+
+    if (type === 'revert_last_settlement') {
+      if (room.auction.poolEntry) {
+        throw fail('Clear current nomination before reverting the previous settlement', 400);
+      }
+      const lastResult = await AuctionResult.findOne({ room: roomId, corrected: false })
+        .sort({ createdAt: -1 })
+        .session(session);
+      if (!lastResult) throw fail('No settled result available to revert', 404);
+
+      const entry = await AuctionPool.findById(lastResult.poolEntry).populate('player').session(session);
+      if (!entry) throw fail('Pool entry not found', 404);
+
+      if (lastResult.outcome === 'sold' && lastResult.winningFranchise) {
+        const team = await Franchise.findById(lastResult.winningFranchise).session(session);
+        if (team) {
+          team.players = team.players.filter((id) => !id.equals(entry._id));
+          team.auctionSpend = Math.max(0, team.auctionSpend - lastResult.finalPrice);
+          await team.save(sessionOpt(session));
+
+          const balanceAfter = team.initialPurse - team.retentionSpend - team.auctionSpend + team.tradeAdjustment;
+          await PurseTransaction.create(
+            [
+              {
+                room: roomId,
+                franchise: team._id,
+                type: 'correction',
+                amount: lastResult.finalPrice,
+                balanceAfter,
+                refModel: 'AuctionResult',
+                refId: lastResult._id,
+                description: `Reverted erroneous SOLD for ${entry.player?.name}: ${note}`,
+                actor: actorId
+              }
+            ],
+            sessionOpt(session)
+          );
+        }
+        entry.franchise = null;
+        entry.soldPrice = 0;
+        entry.acquiredType = 'none';
+      }
+
+      if (lastResult.round === 'main') {
+        entry.status = 'available';
+        await UnsoldPlayer.deleteOne({ room: roomId, poolEntry: entry._id }, sessionOpt(session));
+      } else {
+        entry.status = 'unsold';
+        await UnsoldPlayer.updateOne(
+          { room: roomId, poolEntry: entry._id },
+          { $set: { recalled: false, recallOutcome: 'pending' } },
+          sessionOpt(session)
+        );
+      }
+
+      entry.history.push({
+        type: 'corrected',
+        round: 'correction',
+        price: lastResult.finalPrice,
+        note: `Reverted ${lastResult.outcome}: ${note}`,
+        at: new Date()
+      });
+      await entry.save(sessionOpt(session));
+
+      lastResult.corrected = true;
+      lastResult.correctionNote = note;
+      await lastResult.save(sessionOpt(session));
+
+      await recordAudit({
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'auction.settlement-reverted',
+        targetType: 'AuctionResult',
+        targetId: lastResult._id,
+        details: { playerName: entry.player?.name, previousOutcome: lastResult.outcome, note }
+      }, session);
+
+      return { corrected: true, type, playerName: entry.player?.name };
+    }
+
+    throw fail('Unsupported correction type', 400);
+  }, `room:${roomId}`);
+}
