@@ -18,6 +18,8 @@ export function RoomProvider({ roomId, children }) {
   const [ready, setReady] = useState(() => Boolean(getAuthToken() && !isPlaceholderGuestName(user?.name)));
   const socketRef = useRef(null);
   const lastPhaseRef = useRef(null);
+  const clockCalibratedRef = useRef(false);
+  const announcementTimerRef = useRef(null);
 
   useEffect(() => {
     if (getAuthToken() && user && !isPlaceholderGuestName(user.name)) {
@@ -40,7 +42,7 @@ export function RoomProvider({ roomId, children }) {
   );
 
   const applySnapshot = useCallback((nextSnap) => {
-    if (nextSnap?.serverNow) {
+    if (nextSnap?.serverNow && !clockCalibratedRef.current) {
       setServerOffsetMs(new Date(nextSnap.serverNow).getTime() - Date.now());
     }
     const nextStatus = nextSnap?.room?.status;
@@ -113,6 +115,127 @@ export function RoomProvider({ roomId, children }) {
     });
   }, []);
 
+  const applyNominatedDelta = useCallback((payload) => {
+    const nextAuction = payload?.auction;
+    if (!nextAuction) return;
+    const activeEntry = nextAuction.activeEntry || null;
+    const activeId = activeEntry ? String(activeEntry._id) : null;
+
+    setSnapshot((prev) => {
+      if (!prev?.room) return prev;
+      const nextPlayers = activeId
+        ? (prev.players || []).map((p) =>
+            String(p._id) === activeId
+              ? {
+                  ...p,
+                  ...(activeEntry || {}),
+                  status: 'active'
+                }
+              : p
+          )
+        : prev.players;
+
+      return {
+        ...prev,
+        room: {
+          ...prev.room,
+          auction: {
+            ...prev.room.auction,
+            ...nextAuction
+          }
+        },
+        players: nextPlayers,
+        bids: []
+      };
+    });
+  }, []);
+
+  const applySettledDelta = useCallback((result) => {
+    if (!result) return;
+    const settledId = result.poolEntryId ? String(result.poolEntryId) : null;
+    const settledEntry = result.poolEntry || null;
+
+    setSnapshot((prev) => {
+      if (!prev?.room) return prev;
+      const round = prev.room.auction?.round || (prev.room.status === 'recall' ? 'recall' : 'main');
+
+      const nextPlayers = settledId
+        ? (prev.players || []).map((p) =>
+            String(p._id) === settledId
+              ? {
+                  ...p,
+                  ...(settledEntry || {}),
+                  status: result.poolEntryStatus || result.outcome,
+                  soldPrice: result.soldPrice ?? result.price ?? p.soldPrice,
+                  acquiredType: result.acquiredType || p.acquiredType,
+                  franchise: result.outcome === 'sold' ? (settledEntry?.franchise || result.franchise?._id || p.franchise) : p.franchise
+                }
+              : p
+          )
+        : prev.players;
+
+      let nextFranchises = prev.franchises || [];
+      if (result.outcome === 'sold' && result.franchiseUpdate && settledEntry) {
+        const targetId = String(result.franchiseUpdate._id);
+        nextFranchises = nextFranchises.map((f) => {
+          if (String(f._id) !== targetId) return f;
+          const alreadyHas = (f.players || []).some((p) => String(p._id) === String(settledEntry._id));
+          const updatedPlayers = alreadyHas ? f.players : [...(f.players || []), settledEntry];
+          const auctionSpend = result.franchiseUpdate.auctionSpend ?? f.auctionSpend;
+          const totalSpent = (f.retentionSpend || 0) + auctionSpend - (f.tradeAdjustment || 0);
+          const remaining = (f.initialPurse || 0) - totalSpent;
+          const overseasCount = updatedPlayers.filter((p) => p.overseas).length;
+          const roleBreakdown = updatedPlayers.reduce((acc, p) => {
+            acc[p.role] = (acc[p.role] || 0) + 1;
+            return acc;
+          }, {});
+          return {
+            ...f,
+            players: updatedPlayers,
+            auctionSpend,
+            rtmCardsRemaining: result.franchiseUpdate.rtmCardsRemaining ?? f.rtmCardsRemaining,
+            totalSpent,
+            remaining,
+            overseasCount,
+            roleBreakdown
+          };
+        });
+      }
+
+      let nextUnsold = prev.unsoldPlayers || [];
+      if (result.outcome === 'unsold' && result.unsoldRecord) {
+        const recId = String(result.unsoldRecord._id);
+        const filtered = nextUnsold.filter((u) => String(u._id) !== recId);
+        nextUnsold = [result.unsoldRecord, ...filtered];
+      }
+
+      return {
+        ...prev,
+        room: {
+          ...prev.room,
+          auction: {
+            sessionId: null,
+            round,
+            state: 'idle',
+            poolEntry: null,
+            player: null,
+            activeEntry: null,
+            price: 0,
+            leader: null,
+            bids: [],
+            startedAt: null,
+            endsAt: null,
+            remainingMs: 0
+          }
+        },
+        players: nextPlayers,
+        franchises: nextFranchises,
+        unsoldPlayers: nextUnsold,
+        bids: []
+      };
+    });
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!getAuthToken()) return null;
     try {
@@ -135,14 +258,32 @@ export function RoomProvider({ roomId, children }) {
 
     const socket = io(SOCKET_URL, {
       auth: { token },
+      transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000
+      reconnectionDelay: 300,
+      reconnectionDelayMax: 2000
     });
     socketRef.current = socket;
 
+    const syncServerClock = () => {
+      if (!socket.connected) return;
+      const sent = Date.now();
+      socket.emit('time:ping', { clientSentAt: sent }, (res) => {
+        if (!res?.serverNow) return;
+        const recv = Date.now();
+        const rtt = recv - sent;
+        const offset = Math.round(res.serverNow + rtt / 2 - recv);
+        clockCalibratedRef.current = true;
+        setServerOffsetMs(offset);
+      });
+    };
+
+    const clockInterval = setInterval(syncServerClock, 20000);
+
     socket.on('connect', () => {
       setConnected(true);
+      syncServerClock();
       socket.emit('room:join', { roomId });
     });
 
@@ -164,6 +305,14 @@ export function RoomProvider({ roomId, children }) {
 
     socket.on('auction:state', (payload) => {
       applyAuctionStateDelta(payload);
+    });
+
+    socket.on('auction:nominated', (payload) => {
+      if (payload?.auction) {
+        applyNominatedDelta(payload);
+      } else {
+        socket.emit('state:request', { roomId });
+      }
     });
 
     socket.on('room:phase', (payload) => {
@@ -188,13 +337,15 @@ export function RoomProvider({ roomId, children }) {
     });
 
     socket.on('auction:settled', (result) => {
+      applySettledDelta(result);
       setLastAnnouncement({ ...result, id: Date.now() });
       if (result?.outcome === 'sold') {
         notify(`${result.player?.name} SOLD to ${result.franchise?.shortName || result.franchise?.name}`, 'gold');
       } else if (result?.outcome === 'unsold') {
         notify(`${result.player?.name} marked UNSOLD`, 'error');
       }
-      setTimeout(() => setLastAnnouncement(null), 6500);
+      if (announcementTimerRef.current) clearTimeout(announcementTimerRef.current);
+      announcementTimerRef.current = setTimeout(() => setLastAnnouncement(null), 6500);
     });
 
     socket.on('room:error', (payload) => {
@@ -202,10 +353,66 @@ export function RoomProvider({ roomId, children }) {
     });
 
     return () => {
+      clearInterval(clockInterval);
+      if (announcementTimerRef.current) clearTimeout(announcementTimerRef.current);
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [ready, roomId, applySnapshot, applyBidDelta, applyAuctionStateDelta, notify]);
+  }, [
+    ready,
+    roomId,
+    applySnapshot,
+    applyBidDelta,
+    applyAuctionStateDelta,
+    applyNominatedDelta,
+    applySettledDelta,
+    notify
+  ]);
+
+  const submitBid = useCallback(
+    async ({ playerId, poolEntryId, amount, quick = false, requestId }) => {
+      const socket = socketRef.current;
+      if (socket && socket.connected) {
+        const res = await new Promise((resolve) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              resolve({ fallback: true });
+            }
+          }, 2500);
+          socket.emit('bid:place', { roomId, playerId, poolEntryId, amount, quick, requestId }, (ack) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(ack || { ok: false, error: 'Bid rejected' });
+            }
+          });
+        });
+
+        if (!res?.fallback) {
+          if (!res?.ok) {
+            const err = new Error(res?.error || 'Bid rejected');
+            err.response = { data: { error: res?.error || 'Bid rejected' } };
+            throw err;
+          }
+          applyBidDelta(res.data);
+          return res.data;
+        }
+      }
+
+      const { data } = await api.post(`/rooms/${roomId}/bids`, {
+        playerId,
+        poolEntryId,
+        amount,
+        quick,
+        requestId
+      });
+      applyBidDelta(data);
+      return data;
+    },
+    [roomId, applyBidDelta]
+  );
 
   const room = snapshot?.room || null;
   const franchises = snapshot?.franchises || [];
@@ -244,8 +451,11 @@ export function RoomProvider({ roomId, children }) {
         auctionRedirectEvent,
         needsIdentity: !ready,
         completeIdentityJoin,
+        submitBid,
         applyBidDelta,
         applyAuctionStateDelta,
+        applyNominatedDelta,
+        applySettledDelta,
         refresh
       }}
     >

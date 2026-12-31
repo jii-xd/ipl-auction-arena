@@ -356,7 +356,12 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const { poolEntryId } = nominateSchema.parse(req.body);
       const result = await nominatePlayer(req.room._id, poolEntryId, req.user._id);
-      notifyRoom(req.room._id, 'auction:nominated', { poolEntryId });
+      notifyRoom(
+        req.room._id,
+        'auction:nominated',
+        { auction: result.auction, serverNow: Date.now() },
+        { fullSync: false }
+      );
       res.json(result);
     })
   );
@@ -369,13 +374,25 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const drewNewAutoPlayer = req.room.rules?.auctioneerMode === 'auto' && !req.room.auction?.poolEntry;
       const auction = await startAuction(req.room._id, req.user._id);
+      const serverNow = Date.now();
       if (drewNewAutoPlayer) {
-        notifyRoom(req.room._id, 'auction:nominated', { auto: true }, { fullSync: true });
+        notifyRoom(
+          req.room._id,
+          'auction:nominated',
+          { auction, serverNow, auto: true },
+          { fullSync: false }
+        );
       } else {
         notifyRoom(
           req.room._id,
           'auction:state',
-          { state: 'live', startedAt: auction.startedAt, endsAt: auction.endsAt, remainingMs: auction.remainingMs },
+          {
+            state: 'live',
+            startedAt: auction.startedAt,
+            endsAt: auction.endsAt,
+            remainingMs: auction.remainingMs,
+            serverNow
+          },
           { fullSync: false }
         );
       }
@@ -393,7 +410,7 @@ export function createRoomRouter(emitter) {
       notifyRoom(
         req.room._id,
         'auction:state',
-        { state: 'paused', endsAt: null, remainingMs: auction.remainingMs },
+        { state: 'paused', endsAt: null, remainingMs: auction.remainingMs, serverNow: Date.now() },
         { fullSync: false }
       );
       res.json(auction);
@@ -410,7 +427,13 @@ export function createRoomRouter(emitter) {
       notifyRoom(
         req.room._id,
         'auction:state',
-        { state: 'live', startedAt: auction.startedAt, endsAt: auction.endsAt, remainingMs: auction.remainingMs },
+        {
+          state: 'live',
+          startedAt: auction.startedAt,
+          endsAt: auction.endsAt,
+          remainingMs: auction.remainingMs,
+          serverNow: Date.now()
+        },
         { fullSync: false }
       );
       res.json(auction);
@@ -423,7 +446,7 @@ export function createRoomRouter(emitter) {
     requireRoomAccess,
     asyncRoute(async (req, res) => {
       const input = bidSchema.parse(req.body);
-      const team = await Franchise.findOne({ room: req.room._id, owner: req.user._id });
+      const team = await Franchise.findOne({ room: req.room._id, owner: req.user._id }).select('_id').lean();
       if (!team) throw fail('Pick an available franchise in this room before bidding', 403);
 
       const result = await acceptBid({
@@ -445,7 +468,7 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const input = settleSchema.parse(req.body);
       const result = await settleCurrentPlayer(req.room._id, req.user._id, input);
-      notifyRoom(req.room._id, 'auction:settled', result);
+      notifyRoom(req.room._id, 'auction:settled', result, { fullSync: false });
       if (req.room.rules?.auctioneerMode === 'auto') {
         const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
         if (!autoCheck.autoEnded) {
@@ -464,14 +487,14 @@ export function createRoomRouter(emitter) {
       const isOrg = req.user.role === 'organizer' && req.room.organizer.equals(req.user._id);
       let targetFranchiseId = req.body?.franchiseId;
       if (!isOrg) {
-        const team = await Franchise.findOne({ room: req.room._id, owner: req.user._id });
+        const team = await Franchise.findOne({ room: req.room._id, owner: req.user._id }).select('_id').lean();
         if (!team) throw fail('Pick a franchise before using RTM', 403);
         targetFranchiseId = team._id;
       } else if (!targetFranchiseId) {
         throw fail('Organizer must specify franchiseId for RTM', 400);
       }
       const result = await executeRTM(req.room._id, targetFranchiseId, req.user._id);
-      notifyRoom(req.room._id, 'auction:settled', result);
+      notifyRoom(req.room._id, 'auction:settled', result, { fullSync: false });
       if (req.room.rules?.auctioneerMode === 'auto') {
         const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
         if (!autoCheck.autoEnded) {

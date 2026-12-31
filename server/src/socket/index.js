@@ -1,6 +1,8 @@
 import { AuctionRoom, Franchise } from '../models/index.js';
 import { verifyToken } from '../middleware/auth.js';
+import { acceptBid } from '../services/auctionService.js';
 import { getRoomSnapshot, getSharedRoomSnapshot, personalizeSnapshot } from '../services/roomService.js';
+import { bidSchema } from '../validators/schemas.js';
 
 export function attachSocketHandlers(io) {
   const inflightShared = new Map();
@@ -34,10 +36,16 @@ export function attachSocketHandlers(io) {
   });
 
   io.on('connection', (socket) => {
+    socket.on('time:ping', ({ clientSentAt } = {}, ack) => {
+      if (typeof ack === 'function') {
+        ack({ clientSentAt, serverNow: Date.now() });
+      }
+    });
+
     socket.on('room:join', async ({ roomId }) => {
       try {
         if (!roomId) return;
-        const room = await AuctionRoom.findById(roomId);
+        const room = await AuctionRoom.findById(roomId).select('isPublic organizer members');
         if (!room) return;
 
         const allowed =
@@ -67,6 +75,40 @@ export function attachSocketHandlers(io) {
         socket.emit('state', personalizeSnapshot(shared, socket.userId));
       } catch {
         // Ignore transient disconnect
+      }
+    });
+
+    // Direct WebSocket bidding path for zero HTTP/CORS overhead and instant broadcast
+    socket.on('bid:place', async (payload, ack) => {
+      try {
+        const roomId = payload?.roomId;
+        if (!roomId || !socket.rooms.has(String(roomId))) {
+          return typeof ack === 'function'
+            ? ack({ ok: false, error: 'Join the auction room before bidding' })
+            : undefined;
+        }
+        const input = bidSchema.parse(payload);
+        const team = await Franchise.findOne({ room: roomId, owner: socket.userId }).select('_id').lean();
+        if (!team) {
+          return typeof ack === 'function'
+            ? ack({ ok: false, error: 'Pick an available franchise in this room before bidding' })
+            : undefined;
+        }
+
+        const result = await acceptBid({
+          roomId,
+          franchiseId: team._id,
+          actorId: socket.userId,
+          ...input
+        });
+        io.to(String(roomId)).emit('auction:bid', result);
+        if (typeof ack === 'function') {
+          ack({ ok: true, data: result });
+        }
+      } catch (err) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: err?.message || 'Bid rejected', code: err?.code });
+        }
       }
     });
   });

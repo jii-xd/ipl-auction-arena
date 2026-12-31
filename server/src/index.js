@@ -20,7 +20,11 @@ const io = new Server(server, {
     origin: env.clientOrigin,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
     credentials: true
-  }
+  },
+  transports: ['websocket', 'polling'],
+  perMessageDeflate: false,
+  pingInterval: 10000,
+  pingTimeout: 5000
 });
 
 const emitter = attachSocketHandlers(io);

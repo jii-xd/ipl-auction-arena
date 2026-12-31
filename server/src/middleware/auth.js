@@ -49,7 +49,7 @@ export function requireRole(...roles) {
 
 export async function requireRoomAccess(req, res, next) {
   try {
-    const room = await AuctionRoom.findById(req.params.id);
+    const room = await AuctionRoom.findById(req.params.id).select('-auction.bids -evaluationPrompt');
     if (!room) {
       return next(fail('Auction room not found', 404, 'ROOM_NOT_FOUND'));
     }

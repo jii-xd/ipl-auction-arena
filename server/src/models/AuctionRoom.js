@@ -93,4 +93,6 @@ const auctionRoomSchema = new Schema(
   { timestamps: true }
 );
 
+auctionRoomSchema.index({ 'rules.auctioneerMode': 1, status: 1, 'auction.state': 1, 'auction.endsAt': 1 });
+
 export const AuctionRoom = mongoose.model('AuctionRoom', auctionRoomSchema);

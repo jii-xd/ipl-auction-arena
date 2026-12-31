@@ -22,8 +22,10 @@ export function LiveAuctionPage() {
     isOrganizer,
     lastAnnouncement,
     serverOffsetMs,
-    applyBidDelta,
+    submitBid,
     applyAuctionStateDelta,
+    applyNominatedDelta,
+    applySettledDelta,
     refresh
   } = useRoom();
 
@@ -61,10 +63,10 @@ export function LiveAuctionPage() {
     const updateTimer = () => {
       const serverNow = Date.now() + serverOffsetMs;
       const diff = Math.max(0, Math.ceil((new Date(room.auction.endsAt).getTime() - serverNow) / 1000));
-      setSecondsLeft(diff);
+      setSecondsLeft((prev) => (prev === diff ? prev : diff));
     };
     updateTimer();
-    const timerId = setInterval(updateTimer, 250);
+    const timerId = setInterval(updateTimer, 100);
     return () => clearInterval(timerId);
   }, [auctionState, room?.auction?.endsAt, room?.auction?.remainingMs, serverOffsetMs]);
 
@@ -102,14 +104,13 @@ export function LiveAuctionPage() {
     if (!activeEntry) return;
     setBusy(true);
     try {
-      const { data } = await api.post(`/rooms/${id}/bids`, {
+      await submitBid({
         playerId: activeEntry.playerId,
         poolEntryId: activeEntry._id,
         amount,
         quick: isQuick,
         requestId: generateRequestId()
       });
-      applyBidDelta(data);
     } catch (err) {
       notify(getErrorMessage(err, 'Bid rejected'), 'error');
     } finally {
@@ -122,8 +123,22 @@ export function LiveAuctionPage() {
     try {
       const { data } = await api.post(`/rooms/${id}/${endpoint}`, body);
       if (msg) notify(msg);
-      if (endpoint === 'auction/pause' || endpoint === 'auction/resume' || (endpoint === 'auction/start' && activeEntry)) {
+      if (endpoint === 'auction/pause' || endpoint === 'auction/resume') {
         applyAuctionStateDelta(data);
+      } else if (endpoint === 'auction/start') {
+        if (data?.activeEntry) {
+          applyNominatedDelta({ auction: data });
+        } else {
+          applyAuctionStateDelta(data);
+        }
+      } else if (endpoint === 'nominate') {
+        if (data?.auction) {
+          applyNominatedDelta({ auction: data.auction });
+        } else {
+          await refresh();
+        }
+      } else if (endpoint === 'auction/settle' || endpoint === 'auction/rtm') {
+        applySettledDelta(data);
       } else {
         await refresh();
       }

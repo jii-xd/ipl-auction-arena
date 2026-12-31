@@ -14,6 +14,7 @@ import { runAtomic, sessionOpt } from '../utils/transaction.js';
 import { recordAudit } from './auditService.js';
 import { cancelAutoNextPlayer, hasPendingAutoTimer, registerAutoNextTimer } from './autoTimerRegistry.js';
 import { checkAndAutoCompleteIfSquadsFull } from './phaseService.js';
+import { serializePoolEntry } from './roomService.js';
 
 export async function nominatePlayer(roomId, poolEntryId, actorId, { allowInAuto = false } = {}) {
   return runAtomic(async (session) => {
@@ -119,7 +120,14 @@ export async function nominatePlayer(roomId, poolEntryId, actorId, { allowInAuto
       session
     );
 
-    return { entry, auctionSession };
+    return {
+      entry,
+      auctionSession,
+      auction: {
+        ...room.auction.toObject(),
+        activeEntry: serializePoolEntry(entry)
+      }
+    };
   }, `room:${roomId}`);
 }
 
@@ -257,7 +265,22 @@ export async function acceptBid({
   quick = false
 }) {
   return runAtomic(async (session) => {
-    const room = await AuctionRoom.findById(roomId).session(session);
+    let room;
+    let duplicate;
+    let team;
+
+    if (session) {
+      room = await AuctionRoom.findById(roomId).session(session);
+      duplicate = await Bid.exists({ room: roomId, requestId }).session(session);
+      team = await Franchise.findOne({ _id: franchiseId, room: roomId }).session(session);
+    } else {
+      [room, duplicate, team] = await Promise.all([
+        AuctionRoom.findById(roomId).select('-evaluationPrompt -auction.bids').lean(),
+        Bid.exists({ room: roomId, requestId }),
+        Franchise.findOne({ _id: franchiseId, room: roomId }).lean()
+      ]);
+    }
+
     if (!room || !['main', 'recall'].includes(room.status) || room.auction.state !== 'live') {
       throw fail('Auction is not currently accepting bids', 400, 'AUCTION_NOT_LIVE');
     }
@@ -269,26 +292,15 @@ export async function acceptBid({
       throw fail('This player is no longer active on the block', 409, 'STALE_PLAYER');
     }
 
-    const duplicate = await Bid.exists({ room: roomId, requestId }).session(session);
     if (duplicate) {
       throw fail('Duplicate bid submission ignored', 409, 'DUPLICATE_BID');
     }
 
-    const [entry, team] = await Promise.all([
-      AuctionPool.findOne({ _id: room.auction.poolEntry, room: roomId })
-        .populate('player')
-        .session(session),
-      Franchise.findOne({ _id: franchiseId, room: roomId }).session(session)
-    ]);
-
-    if (!entry || entry.status !== 'active') {
-      throw fail('Player is not active for bidding', 409, 'PLAYER_INACTIVE');
-    }
     if (!team) {
       throw fail('Franchise is not assigned in this room', 403, 'NO_FRANCHISE');
     }
 
-    if (room.auction.leader && room.auction.leader.equals(team._id)) {
+    if (room.auction.leader && String(room.auction.leader) === String(team._id)) {
       throw fail('Your franchise already holds the highest bid', 409, 'ALREADY_LEADING');
     }
 
@@ -297,10 +309,20 @@ export async function acceptBid({
       throw fail(`Squad already has the maximum ${room.rules.maxSquad} players`, 400, 'MAX_SQUAD_REACHED');
     }
 
+    const entryQuery = AuctionPool.findOne({ _id: room.auction.poolEntry, room: roomId })
+      .select('status basePrice player')
+      .populate('player', 'name overseas');
+    const entry = session ? await entryQuery.session(session) : await entryQuery.lean();
+
+    if (!entry || entry.status !== 'active') {
+      throw fail('Player is not active for bidding', 409, 'PLAYER_INACTIVE');
+    }
+
     if (entry.player.overseas && team.players.length > 0) {
-      const teamEntries = await AuctionPool.find({ _id: { $in: team.players } })
-        .populate('player', 'overseas')
-        .session(session);
+      const teamQuery = AuctionPool.find({ _id: { $in: team.players } })
+        .select('player')
+        .populate('player', 'overseas');
+      const teamEntries = session ? await teamQuery.session(session) : await teamQuery.lean();
       const overseasCount = teamEntries.filter((e) => e.player?.overseas).length;
       if (overseasCount >= room.rules.maxOverseas) {
         throw fail(`Overseas player limit of ${room.rules.maxOverseas} has been reached`, 400, 'MAX_OVERSEAS_REACHED');
@@ -348,18 +370,20 @@ export async function acceptBid({
     const durationMs = (room.rules.timerSeconds || 15) * 1000;
     const endsAt = new Date(now.getTime() + durationMs);
 
-    room.auction.price = amount;
-    room.auction.leader = team._id;
-    room.auction.bids.push({
-      franchise: team._id,
-      amount,
-      isQuickBid: quick,
-      at: now
-    });
-    room.auction.endsAt = endsAt;
-    room.auction.remainingMs = durationMs;
+    let bid;
+    if (session) {
+      room.auction.price = amount;
+      room.auction.leader = team._id;
+      room.auction.bids.push({
+        franchise: team._id,
+        amount,
+        isQuickBid: quick,
+        at: now
+      });
+      room.auction.endsAt = endsAt;
+      room.auction.remainingMs = durationMs;
+      await room.save(sessionOpt(session));
 
-    const persistAuxWrites = async () => {
       await AuctionSession.updateOne(
         { _id: room.auction.sessionId },
         { $set: { currentPrice: amount, leadingFranchise: team._id, endsAt } },
@@ -383,6 +407,7 @@ export async function acceptBid({
         ],
         sessionOpt(session)
       );
+      bid = createdBid;
 
       await recordAudit(
         {
@@ -403,17 +428,27 @@ export async function acceptBid({
         },
         session
       );
-
-      return createdBid;
-    };
-
-    let bid;
-    if (session) {
-      await room.save(sessionOpt(session));
-      bid = await persistAuxWrites();
     } else {
       const [, [createdBid]] = await Promise.all([
-        room.save(),
+        AuctionRoom.updateOne(
+          { _id: roomId },
+          {
+            $set: {
+              'auction.price': amount,
+              'auction.leader': team._id,
+              'auction.endsAt': endsAt,
+              'auction.remainingMs': durationMs
+            },
+            $push: {
+              'auction.bids': {
+                franchise: team._id,
+                amount,
+                isQuickBid: quick,
+                at: now
+              }
+            }
+          }
+        ),
         Promise.all([
           Bid.create([
             {
@@ -436,7 +471,8 @@ export async function acceptBid({
         ])
       ]);
       bid = createdBid[0];
-      // Record audit without blocking the hot bid path when standalone Mongo is active
+
+      // Audit log runs asynchronously without stalling live bid broadcast
       recordAudit({
         room: roomId,
         actor: actorId,
@@ -471,7 +507,8 @@ export async function acceptBid({
       price: amount,
       leader: franchiseSummary,
       endsAt,
-      remainingMs: durationMs
+      remainingMs: durationMs,
+      serverNow: now.getTime()
     };
   }, `room:${roomId}`);
 }
@@ -622,9 +659,17 @@ export async function settleCurrentPlayer(roomId, actorId, { outcome, addToUnsol
       settledPayload = {
         outcome: 'sold',
         round,
+        poolEntryId: entry._id,
+        poolEntry: serializePoolEntry(entry),
         player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
-        franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
-        price
+        franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color, logo: team.logo || '' },
+        franchiseUpdate: {
+          _id: team._id,
+          auctionSpend: team.auctionSpend,
+          rtmCardsRemaining: team.rtmCardsRemaining
+        },
+        price,
+        serverNow: now.getTime()
       };
     } else {
       entry.status = 'unsold';
@@ -643,8 +688,9 @@ export async function settleCurrentPlayer(roomId, actorId, { outcome, addToUnsol
       });
       await entry.save(sessionOpt(session));
 
+      let unsoldDoc = null;
       if (round === 'main') {
-        await UnsoldPlayer.findOneAndUpdate(
+        unsoldDoc = await UnsoldPlayer.findOneAndUpdate(
           { room: roomId, poolEntry: entry._id },
           {
             room: roomId,
@@ -719,9 +765,18 @@ export async function settleCurrentPlayer(roomId, actorId, { outcome, addToUnsol
       settledPayload = {
         outcome: 'unsold',
         round,
+        poolEntryId: entry._id,
+        poolEntry: serializePoolEntry(entry),
+        unsoldRecord: unsoldDoc
+          ? {
+              ...unsoldDoc.toObject(),
+              poolEntry: serializePoolEntry(entry)
+            }
+          : null,
         player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
         addedToUnsoldPool: round === 'main' ? Boolean(addToUnsold) : false,
-        price: 0
+        price: 0,
+        serverNow: now.getTime()
       };
     }
 
@@ -903,9 +958,18 @@ export async function executeRTM(roomId, franchiseId, actorId) {
     return {
       outcome: 'sold',
       rtm: true,
+      round: room.auction.round || 'main',
+      poolEntryId: entry._id,
+      poolEntry: serializePoolEntry(entry),
       player: { _id: entry.player._id, name: entry.player.name, role: entry.player.role },
-      franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
-      price
+      franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color, logo: team.logo || '' },
+      franchiseUpdate: {
+        _id: team._id,
+        auctionSpend: team.auctionSpend,
+        rtmCardsRemaining: team.rtmCardsRemaining
+      },
+      price,
+      serverNow: now.getTime()
     };
   }, `room:${roomId}`);
 }
@@ -1041,7 +1105,11 @@ export async function autoPickAndStartNextPlayer(roomId, actorId = null) {
       session
     );
 
-    return room.auction;
+    return {
+      ...room.auction.toObject(),
+      activeEntry: serializePoolEntry(entry),
+      serverNow: now.getTime()
+    };
   }, `room:${roomId}`);
 }
 
@@ -1055,9 +1123,13 @@ export function scheduleAutoNextPlayer(roomId, emitter, delayMs = 1500) {
       if (result && result.completedPool) {
         emitter?.emitRoomState(roomId, 'auction:pool-empty', {
           message: 'No remaining players in current round. End auction anytime or open recall round.'
-        });
+        }, { fullSync: false });
       } else if (result) {
-        emitter?.emitRoomState(roomId, 'auction:nominated', { auto: true });
+        emitter?.emitRoomState(roomId, 'auction:nominated', {
+          auction: result,
+          serverNow: Date.now(),
+          auto: true
+        }, { fullSync: false });
       }
     } catch (err) {
       console.error('[AutoAuctioneer Next Error]', err);
@@ -1087,7 +1159,7 @@ export function startAutoAuctionLoop(emitter) {
             outcome,
             addToUnsold: outcome === 'unsold'
           });
-          emitter?.emitRoomState(rm._id, 'auction:settled', settled);
+          emitter?.emitRoomState(rm._id, 'auction:settled', settled, { fullSync: false });
 
           const autoCheck = await checkAndAutoCompleteIfSquadsFull(rm._id, emitter);
           if (!autoCheck.autoEnded) {
@@ -1100,7 +1172,7 @@ export function startAutoAuctionLoop(emitter) {
     } catch (err) {
       console.error('[AutoAuctioneer Tick Error]', err);
     }
-  }, 500);
+  }, 250);
 
   return () => clearInterval(intervalId);
 }

@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
+import { Server as SocketIOServer } from 'socket.io';
+import { io as ioClient } from '../../../client/node_modules/socket.io-client/build/esm/index.js';
 import { connectDB, disconnectDB } from '../config/db.js';
 import { env } from '../config/env.js';
 import { CRORE, LAKH } from '../config/constants.js';
+import { nextNormalBid } from '../utils/currency.js';
 import { createApp } from '../app.js';
+import { attachSocketHandlers } from '../socket/index.js';
 import {
   AuctionPool,
   AuctionRoom,
@@ -28,7 +32,9 @@ env.jwtSecret = env.jwtSecret || 'test-secret-ipl-auction-arena-key';
 const testDbUri = 'mongodb://127.0.0.1:27017/ipl-auction-arena-test';
 
 let server;
+let ioServer;
 let baseUrl;
+let socketBaseUrl;
 
 async function req(path, { method = 'GET', token = null, body = undefined } = {}) {
   const headers = { 'Content-Type': 'application/json' };
@@ -61,15 +67,25 @@ before(async () => {
     AuditLog.deleteMany({})
   ]);
 
-  const app = createApp();
+  const emitterRef = { emitRoomState: () => {} };
+  const app = createApp({ emitter: emitterRef });
   server = http.createServer(app);
+  ioServer = new SocketIOServer(server, {
+    transports: ['websocket', 'polling'],
+    perMessageDeflate: false
+  });
+  const emitter = attachSocketHandlers(ioServer);
+  emitterRef.emitRoomState = emitter.emitRoomState;
+
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
   baseUrl = `http://127.0.0.1:${addr.port}/api`;
+  socketBaseUrl = `http://127.0.0.1:${addr.port}`;
 });
 
 after(async () => {
-  if (server) await new Promise((resolve) => server.close(resolve));
+  if (ioServer) await new Promise((resolve) => ioServer.close(resolve));
+  else if (server) await new Promise((resolve) => server.close(resolve));
   await mongoose.connection.dropDatabase();
   await disconnectDB();
 });
@@ -910,4 +926,119 @@ test('players can switch teams before trade or auction start, but cannot release
   assert.equal((await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken })).status, 200);
   const relAfterStart = await req(`/rooms/${room._id}/franchises/${csk._id}/release`, { method: 'POST', token: p2Token });
   assert.equal(relAfterStart.status, 403);
+});
+
+test('real-time Socket.IO bidding broadcasts deltas directly, calibrates server clock, and serializes simultaneous bids', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'Socket Host', role: 'organizer' } });
+  const p1Res = await req('/auth/guest', { method: 'POST', body: { name: 'Socket P1' } });
+  const p2Res = await req('/auth/guest', { method: 'POST', body: { name: 'Socket P2' } });
+  const orgToken = orgRes.data.token;
+  const p1Token = p1Res.data.token;
+  const p2Token = p2Res.data.token;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Socket Speed Room', isPublic: true, seedStandardTeams: true, seedSamplePlayers: true }
+  });
+  const room = roomRes.data;
+  await req('/rooms/join', { method: 'POST', token: p1Token, body: { code: room.code } });
+  await req('/rooms/join', { method: 'POST', token: p2Token, body: { code: room.code } });
+
+  const snap = (await req(`/rooms/${room._id}`, { token: p1Token })).data;
+  const csk = snap.franchises.find((f) => f.shortName === 'CSK');
+  const mi = snap.franchises.find((f) => f.shortName === 'MI');
+  await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: p1Token });
+  await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, { method: 'POST', token: p2Token });
+  await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken });
+
+  const liveSnap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  const target = liveSnap.players.find((p) => p.status === 'available');
+  await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: target._id } });
+  await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
+
+  const s1 = ioClient(socketBaseUrl, { auth: { token: p1Token }, transports: ['websocket'] });
+  const s2 = ioClient(socketBaseUrl, { auth: { token: p2Token }, transports: ['websocket'] });
+
+  let dirtyCountOnS2 = 0;
+  s2.on('state:dirty', () => {
+    dirtyCountOnS2 += 1;
+  });
+
+  await Promise.all([
+    new Promise((resolve) => {
+      s1.on('state', resolve);
+      s1.on('connect', () => s1.emit('room:join', { roomId: room._id }));
+    }),
+    new Promise((resolve) => {
+      s2.on('state', resolve);
+      s2.on('connect', () => s2.emit('room:join', { roomId: room._id }));
+    })
+  ]);
+
+  // Verify NTP clock ping responds with serverNow
+  const sent = Date.now();
+  const pong = await new Promise((resolve) => s1.emit('time:ping', { clientSentAt: sent }, resolve));
+  assert.equal(pong.clientSentAt, sent);
+  assert.ok(typeof pong.serverNow === 'number' && pong.serverNow > 0);
+
+  // Place opening bid via WebSocket and verify instant broadcast to s2 with zero state:dirty storm
+  const bidReceivedPromise = new Promise((resolve) => s2.once('auction:bid', resolve));
+  const ack1 = await new Promise((resolve) =>
+    s1.emit(
+      'bid:place',
+      {
+        roomId: room._id,
+        playerId: target.playerId,
+        poolEntryId: target._id,
+        amount: target.basePrice,
+        quick: false,
+        requestId: crypto.randomUUID()
+      },
+      resolve
+    )
+  );
+  assert.equal(ack1.ok, true);
+  assert.equal(ack1.data.price, target.basePrice);
+
+  const bcast = await bidReceivedPromise;
+  assert.equal(bcast.price, target.basePrice);
+  assert.equal(bcast.leader.shortName, 'CSK');
+  assert.ok(typeof bcast.serverNow === 'number');
+  assert.equal(dirtyCountOnS2, 0);
+
+  // Simultaneous bid race on socket s2 vs HTTP POST fallback -> only 1 succeeds at next increment!
+  const nextAmt = nextNormalBid({ currentPrice: target.basePrice, basePrice: target.basePrice, hasLeader: true });
+  const [wsRace, httpRace] = await Promise.all([
+    new Promise((resolve) =>
+      s2.emit(
+        'bid:place',
+        {
+          roomId: room._id,
+          playerId: target.playerId,
+          poolEntryId: target._id,
+          amount: nextAmt,
+          quick: false,
+          requestId: crypto.randomUUID()
+        },
+        resolve
+      )
+    ),
+    req(`/rooms/${room._id}/bids`, {
+      method: 'POST',
+      token: p2Token,
+      body: {
+        playerId: target.playerId,
+        poolEntryId: target._id,
+        amount: nextAmt,
+        quick: false,
+        requestId: crypto.randomUUID()
+      }
+    })
+  ]);
+  const outcomes = [wsRace.ok ? 200 : 409, httpRace.status].sort();
+  assert.deepEqual(outcomes, [200, 409]);
+
+  s1.disconnect();
+  s2.disconnect();
 });
