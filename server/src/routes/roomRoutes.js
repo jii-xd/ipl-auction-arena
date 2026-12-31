@@ -43,17 +43,24 @@ import {
 } from '../services/roomService.js';
 import { getFranchiseTransactions, getRoomStatistics } from '../services/statsService.js';
 import { decideTrade, proposeTrade } from '../services/tradeService.js';
-import { listUnsoldPool, updateUnsoldDecision } from '../services/unsoldService.js';
+import {
+  bulkUpdateUnsoldDecisions,
+  listUnsoldPool,
+  moveMainPoolToUnsold,
+  updateUnsoldDecision
+} from '../services/unsoldService.js';
 import { fail } from '../utils/errors.js';
 import {
   addToPoolSchema,
   assignOwnerSchema,
   bidSchema,
+  bulkUnsoldDecisionSchema,
   correctionSchema,
   createFranchiseSchema,
   createRoomSchema,
   joinRoomSchema,
   masterPlayerSchema,
+  movePoolToUnsoldSchema,
   nominateSchema,
   proposeTradeSchema,
   reorderPoolSchema,
@@ -562,6 +569,32 @@ export function createRoomRouter(emitter) {
     })
   );
 
+  router.post(
+    '/:id/unsold/move-pool',
+    authenticate,
+    requireRoomAccess,
+    requireOrganizer,
+    asyncRoute(async (req, res) => {
+      const input = movePoolToUnsoldSchema.parse(req.body || {});
+      const result = await moveMainPoolToUnsold(req.room._id, req.user._id, input);
+      notifyRoom(req.room._id, 'unsold:updated', result);
+      res.json(result);
+    })
+  );
+
+  router.post(
+    '/:id/unsold/bulk',
+    authenticate,
+    requireRoomAccess,
+    requireOrganizer,
+    asyncRoute(async (req, res) => {
+      const input = bulkUnsoldDecisionSchema.parse(req.body);
+      const result = await bulkUpdateUnsoldDecisions(req.room._id, req.user._id, input);
+      notifyRoom(req.room._id, 'unsold:updated', result);
+      res.json(result);
+    })
+  );
+
   // Phase transitions
   router.post(
     '/:id/transitions/:phase',
@@ -571,7 +604,7 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const force = Boolean(req.body?.force);
       const room = await transitionRoomPhase(req.room._id, req.params.phase, req.user._id, { force });
-      if (room.rules?.auctioneerMode === 'auto' && ['main', 'recall'].includes(room.status)) {
+      if (room.rules?.auctioneerMode === 'auto' && room.status === 'main') {
         await autoPickAndStartNextPlayer(room._id, req.user._id);
       }
       notifyRoom(req.room._id, 'room:phase', { status: room.status });

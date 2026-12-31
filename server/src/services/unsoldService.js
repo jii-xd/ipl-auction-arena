@@ -1,6 +1,8 @@
-import { AuctionPool, AuctionRoom, UnsoldPlayer } from '../models/index.js';
+import { AuctionPool, AuctionRoom, AuctionSession, UnsoldPlayer } from '../models/index.js';
 import { fail } from '../utils/errors.js';
+import { runAtomic, sessionOpt } from '../utils/transaction.js';
 import { recordAudit } from './auditService.js';
+import { cancelAutoNextPlayer } from './autoTimerRegistry.js';
 import { serializePoolEntry } from './roomService.js';
 
 export async function listUnsoldPool(roomId, { role = '', nationality = '', overseas = '', maxPrice = '', includedOnly = '' } = {}) {
@@ -75,4 +77,192 @@ export async function updateUnsoldDecision(roomId, poolEntryId, { addToUnsoldPoo
   });
 
   return unsold;
+}
+
+/**
+ * Moves remaining (or selected) main auction pool players into the Unsold / Recall pool
+ * after the first-call auction, cancelling any unsettled active lot cleanly when moving all.
+ */
+export async function moveMainPoolToUnsold(
+  roomId,
+  actorId,
+  { moveAll = false, poolEntryIds = [], set = '', includeInRecall = false } = {}
+) {
+  cancelAutoNextPlayer(roomId);
+
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+    if (room.status !== 'main') {
+      throw fail('Main auction pool players can only be moved to recall during the main auction phase', 400);
+    }
+    if (room.recallRoundUsed || room.recallClosed) {
+      throw fail('The single recall round has already been used/closed', 400);
+    }
+
+    const query = { room: roomId, status: 'available' };
+    if (!moveAll) {
+      if (set) {
+        query.set = set;
+      } else if (poolEntryIds.length) {
+        query._id = { $in: poolEntryIds };
+      } else {
+        throw fail('Specify players, set, or moveAll to move from main auction pool', 400);
+      }
+    }
+
+    // When moving the full remaining pool, cleanly cancel any unsettled active lot and move it too
+    const movedIds = [];
+    if (moveAll && room.auction?.poolEntry) {
+      const activeEntry = await AuctionPool.findById(room.auction.poolEntry).session(session);
+      if (activeEntry && activeEntry.status === 'active') {
+        activeEntry.status = 'unsold';
+        activeEntry.history.push({
+          type: 'unsold',
+          round: 'main',
+          price: activeEntry.basePrice,
+          recallEligible: Boolean(includeInRecall),
+          note: includeInRecall
+            ? 'Moved unsettled lot into recall list after first call'
+            : 'Moved unsettled lot to unsold pool after first call',
+          at: new Date()
+        });
+        await activeEntry.save(sessionOpt(session));
+        movedIds.push(activeEntry._id);
+
+        await UnsoldPlayer.findOneAndUpdate(
+          { room: roomId, poolEntry: activeEntry._id },
+          {
+            room: roomId,
+            poolEntry: activeEntry._id,
+            player: activeEntry.player,
+            addedToUnsoldPool: Boolean(includeInRecall),
+            originalBasePrice: activeEntry.originalBasePrice,
+            recallBasePrice: activeEntry.basePrice,
+            recalled: false,
+            recallOutcome: includeInRecall ? 'pending' : 'excluded',
+            decidedBy: actorId
+          },
+          { upsert: true, new: true, ...(session ? { session } : {}) }
+        );
+      }
+      if (room.auction.sessionId) {
+        await AuctionSession.updateOne(
+          { _id: room.auction.sessionId },
+          { $set: { state: 'cancelled', outcome: 'corrected', endsAt: null } },
+          sessionOpt(session)
+        );
+      }
+      room.auction = {
+        sessionId: null,
+        round: 'main',
+        state: 'idle',
+        poolEntry: null,
+        player: null,
+        price: 0,
+        leader: null,
+        bids: [],
+        startedAt: null,
+        endsAt: null,
+        remainingMs: 0
+      };
+      await room.save(sessionOpt(session));
+    }
+
+    const entries = await AuctionPool.find(query).session(session);
+    const now = new Date();
+    const note = includeInRecall
+      ? 'Moved from main pool into recall list'
+      : 'Moved from main pool to unsold pool (awaiting recall selection)';
+
+    for (const entry of entries) {
+      entry.status = 'unsold';
+      entry.history.push({
+        type: 'unsold',
+        round: 'main',
+        price: entry.basePrice,
+        recallEligible: Boolean(includeInRecall),
+        note,
+        at: now
+      });
+      await entry.save(sessionOpt(session));
+      movedIds.push(entry._id);
+
+      await UnsoldPlayer.findOneAndUpdate(
+        { room: roomId, poolEntry: entry._id },
+        {
+          room: roomId,
+          poolEntry: entry._id,
+          player: entry.player,
+          addedToUnsoldPool: Boolean(includeInRecall),
+          originalBasePrice: entry.originalBasePrice,
+          recallBasePrice: entry.basePrice,
+          recalled: false,
+          recallOutcome: includeInRecall ? 'pending' : 'excluded',
+          decidedBy: actorId
+        },
+        { upsert: true, new: true, ...(session ? { session } : {}) }
+      );
+    }
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'unsold.pool-moved',
+        details: { movedCount: movedIds.length, moveAll, set: set || null, includeInRecall }
+      },
+      session
+    );
+
+    return { movedCount: movedIds.length, includeInRecall };
+  }, `room:${roomId}`);
+}
+
+export async function bulkUpdateUnsoldDecisions(roomId, actorId, { poolEntryIds, addToUnsoldPool }) {
+  return runAtomic(async (session) => {
+    const room = await AuctionRoom.findById(roomId).session(session);
+    if (!room) throw fail('Room not found', 404);
+    if (room.recallClosed) {
+      throw fail('The recall round has already been closed', 400);
+    }
+
+    const entries = await AuctionPool.find({
+      _id: { $in: poolEntryIds },
+      room: roomId,
+      status: 'unsold'
+    })
+      .select('_id')
+      .session(session);
+    const validIds = entries.map((e) => e._id);
+    if (!validIds.length) {
+      return { updatedCount: 0 };
+    }
+
+    const res = await UnsoldPlayer.updateMany(
+      { room: roomId, poolEntry: { $in: validIds }, recalled: false },
+      {
+        $set: {
+          addedToUnsoldPool: Boolean(addToUnsoldPool),
+          recallOutcome: addToUnsoldPool ? 'pending' : 'excluded',
+          decidedBy: actorId
+        }
+      },
+      sessionOpt(session)
+    );
+
+    await recordAudit(
+      {
+        room: roomId,
+        actor: actorId,
+        actorRole: 'organizer',
+        action: 'unsold.bulk-updated',
+        details: { updatedCount: res.modifiedCount || 0, addToUnsoldPool }
+      },
+      session
+    );
+
+    return { updatedCount: res.modifiedCount || 0, addToUnsoldPool };
+  }, `room:${roomId}`);
 }

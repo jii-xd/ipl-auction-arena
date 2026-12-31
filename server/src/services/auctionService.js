@@ -20,8 +20,8 @@ export async function nominatePlayer(roomId, poolEntryId, actorId, { allowInAuto
   return runAtomic(async (session) => {
     const room = await AuctionRoom.findById(roomId).session(session);
     if (!room) throw fail('Room not found', 404);
-    if (room.rules?.auctioneerMode === 'auto' && !allowInAuto) {
-      throw fail('Manual player nomination is disabled in Automated Auctioneer mode', 400);
+    if (room.rules?.auctioneerMode === 'auto' && room.status !== 'recall' && !allowInAuto) {
+      throw fail('Manual player nomination is disabled in Automated Auctioneer mode during main auction', 400);
     }
     if (!['main', 'recall'].includes(room.status)) {
       throw fail('Open Main Auction or Recall Round before nominating players', 400);

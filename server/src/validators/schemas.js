@@ -174,6 +174,18 @@ export const unsoldDecisionSchema = z.object({
   recallBasePrice: z.number().int().positive().optional()
 });
 
+export const movePoolToUnsoldSchema = z.object({
+  moveAll: z.boolean().default(false),
+  poolEntryIds: z.array(z.string()).default([]),
+  set: z.string().trim().max(60).optional(),
+  includeInRecall: z.boolean().default(false)
+});
+
+export const bulkUnsoldDecisionSchema = z.object({
+  poolEntryIds: z.array(z.string()).min(1).max(600),
+  addToUnsoldPool: z.boolean()
+});
+
 export const proposeTradeSchema = z.object({
   type: z.enum(['player_for_player', 'player_plus_cash', 'multi_player', 'player_for_cash']),
   toFranchiseId: z.string(),

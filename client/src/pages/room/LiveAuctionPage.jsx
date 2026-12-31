@@ -17,6 +17,7 @@ export function LiveAuctionPage() {
     room,
     franchises,
     players,
+    unsoldPlayers,
     bids,
     myFranchise,
     isOrganizer,
@@ -70,12 +71,22 @@ export function LiveAuctionPage() {
     return () => clearInterval(timerId);
   }, [auctionState, room?.auction?.endsAt, room?.auction?.remainingMs, serverOffsetMs]);
 
+  const recallEligibleIds = useMemo(
+    () =>
+      new Set(
+        (unsoldPlayers || [])
+          .filter((u) => u.addedToUnsoldPool && !u.recalled)
+          .map((u) => String(u.poolEntry?._id || u.poolEntry))
+      ),
+    [unsoldPlayers]
+  );
+
   const upcomingPlayers = useMemo(() => {
     if (room?.status === 'recall') {
-      return players.filter((p) => p.status === 'unsold' && p.history?.some((h) => h.recallEligible) && !p.recallAttempted);
+      return players.filter((p) => p.status === 'unsold' && recallEligibleIds.has(String(p._id)));
     }
     return players.filter((p) => p.status === 'available');
-  }, [players, room?.status]);
+  }, [players, room?.status, recallEligibleIds]);
 
   const enabledQuickBids = (room?.rules?.quickBids || []).filter((q) => q.enabled);
 
@@ -220,12 +231,20 @@ export function LiveAuctionPage() {
               <span>{players.filter((p) => p.status === 'sold').length} Sold</span>
               <span>·</span>
               <span>{upcomingPlayers.length} Remaining</span>
+              {isOrganizer && room?.status === 'main' && !room?.recallRoundUsed && (
+                <Link
+                  to={`/room/${id}/unsold`}
+                  className="rounded-lg border border-violet-400/50 bg-violet-500/15 px-2.5 py-1 text-[11px] font-bold text-violet-200 hover:bg-violet-500/25 inline-flex items-center gap-1"
+                >
+                  <RotateCcw size={12} /> Recall Pool Setup
+                </Link>
+              )}
               {isOrganizer && ['main', 'recall'].includes(room?.status) && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => runOrganizerAction('transitions/playing-xi', { force: true }, 'Auction ended! Playing XI submission is now open.')}
-                  className="ml-1 rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40 inline-flex items-center gap-1"
+                  className="rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40 inline-flex items-center gap-1"
                 >
                   <FlagOff size={12} /> End Auction
                 </button>
@@ -432,57 +451,63 @@ export function LiveAuctionPage() {
               </p>
 
               {isOrganizer && ['main', 'recall'].includes(room?.status) && (
-                isAutoMode ? (
-                  <button
-                    type="button"
-                    disabled={busy || upcomingPlayers.length === 0}
-                    onClick={() => runOrganizerAction('auction/start', {}, 'Random player picked by Automated Auctioneer!')}
-                    className="rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40 inline-flex items-center gap-1.5"
-                  >
-                    <Radio size={15} /> Draw Next Random Player
-                  </button>
-                ) : (
-                  <div className="max-w-md mx-auto pt-2 flex flex-col sm:flex-row gap-2">
-                  <select
-                    value={selectedPoolId}
-                    onChange={(e) => setSelectedPoolId(e.target.value)}
-                    className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-white"
-                  >
-                    <option value="">Choose player to nominate…</option>
-                    {(room?.rules?.sets || []).map((setName) => {
-                      const setPlayers = upcomingPlayers.filter((p) => p.set === setName);
-                      if (!setPlayers.length) return null;
-                      return (
-                        <optgroup key={setName} label={`${setName} (${setPlayers.length})`}>
-                          {setPlayers.map((p) => (
+                <div className="space-y-3">
+                  {isAutoMode && (
+                    <div>
+                      <button
+                        type="button"
+                        disabled={busy || upcomingPlayers.length === 0}
+                        onClick={() => runOrganizerAction('auction/start', {}, 'Random player picked by Automated Auctioneer!')}
+                        className="rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40 inline-flex items-center gap-1.5"
+                      >
+                        <Radio size={15} /> {room?.status === 'recall' ? 'Draw Random Recall Player' : 'Draw Next Random Player'}
+                      </button>
+                    </div>
+                  )}
+
+                  {(!isAutoMode || room?.status === 'recall') && (
+                    <div className="max-w-md mx-auto pt-1 flex flex-col sm:flex-row gap-2">
+                      <select
+                        value={selectedPoolId}
+                        onChange={(e) => setSelectedPoolId(e.target.value)}
+                        className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-white"
+                      >
+                        <option value="">{room?.status === 'recall' ? 'Manually choose recall player…' : 'Choose player to nominate…'}</option>
+                        {(room?.rules?.sets || []).map((setName) => {
+                          const setPlayers = upcomingPlayers.filter((p) => p.set === setName);
+                          if (!setPlayers.length) return null;
+                          return (
+                            <optgroup key={setName} label={`${setName} (${setPlayers.length})`}>
+                              {setPlayers.map((p) => (
+                                <option key={p._id} value={p._id}>
+                                  {p.name} ({p.role} · {formatRupees(p.basePrice)})
+                                </option>
+                              ))}
+                            </optgroup>
+                          );
+                        })}
+                        {upcomingPlayers
+                          .filter((p) => !(room?.rules?.sets || []).includes(p.set))
+                          .map((p) => (
                             <option key={p._id} value={p._id}>
-                              {p.name} ({p.role} · {formatRupees(p.basePrice)})
+                              {p.name} ({p.role} · {p.set} · {formatRupees(p.basePrice)})
                             </option>
                           ))}
-                        </optgroup>
-                      );
-                    })}
-                    {upcomingPlayers
-                      .filter((p) => !(room?.rules?.sets || []).includes(p.set))
-                      .map((p) => (
-                        <option key={p._id} value={p._id}>
-                          {p.name} ({p.role} · {p.set} · {formatRupees(p.basePrice)})
-                        </option>
-                      ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={!selectedPoolId || busy}
-                    onClick={() =>
-                      runOrganizerAction('nominate', { poolEntryId: selectedPoolId }, 'Player nominated!')
-                        .then(() => setSelectedPoolId(''))
-                    }
-                    className="rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
-                  >
-                    Nominate
-                  </button>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!selectedPoolId || busy}
+                        onClick={() =>
+                          runOrganizerAction('nominate', { poolEntryId: selectedPoolId }, 'Player nominated!')
+                            .then(() => setSelectedPoolId(''))
+                        }
+                        className="rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+                      >
+                        Nominate
+                      </button>
+                    </div>
+                  )}
                 </div>
-                )
               )}
 
               {isOrganizer && !['main', 'recall'].includes(room?.status) && (
