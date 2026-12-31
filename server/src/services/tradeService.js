@@ -176,7 +176,7 @@ export async function proposeTrade({ roomId, fromFranchiseId, input, actorId }) 
           approvals: [{ user: actorId, role: 'proposer', at: new Date() }]
         }
       ],
-      sessionOpt(session)
+      { ...sessionOpt(session), ordered: true }
     );
 
     await recordAudit(
@@ -383,7 +383,7 @@ export async function decideTrade({ roomId, tradeId, decision, reason = '', acto
             actor: actor._id
           }
         ],
-        sessionOpt(session)
+        { ...sessionOpt(session), ordered: true }
       );
     }
 
