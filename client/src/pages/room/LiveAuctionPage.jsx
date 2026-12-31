@@ -1,8 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { Activity, Clock3, Gavel, Pause, Play, Radio, RotateCcw, Users, Zap } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Activity, Clock3, FlagOff, Gavel, Pause, Play, Radio, RotateCcw, Users, Zap } from 'lucide-react';
 import { StatusBadge } from '../../components/Brand.jsx';
-import { ConfirmModal } from '../../components/ConfirmModal.jsx';
 import { PlayerProfileModal } from '../../components/PlayerProfileModal.jsx';
 import { TeamLogo } from '../../components/TeamLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -12,11 +11,23 @@ import { formatRupees, formatTime, generateRequestId, initials, nextIncrement, n
 
 export function LiveAuctionPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { notify } = useAuth();
-  const { room, franchises, players, bids, myFranchise, isOrganizer, lastAnnouncement, serverOffsetMs, refresh } = useRoom();
+  const {
+    room,
+    franchises,
+    players,
+    bids,
+    myFranchise,
+    isOrganizer,
+    lastAnnouncement,
+    serverOffsetMs,
+    applyBidDelta,
+    applyAuctionStateDelta,
+    refresh
+  } = useRoom();
 
   const [busy, setBusy] = useState(false);
-  const [quickConfirm, setQuickConfirm] = useState(null);
   const [unsoldModalOpen, setUnsoldModalOpen] = useState(false);
   const [selectedPoolId, setSelectedPoolId] = useState('');
   const [activity, setActivity] = useState([]);
@@ -35,7 +46,7 @@ export function LiveAuctionPage() {
 
   useEffect(() => {
     api.get(`/rooms/${id}/activity?limit=15`).then(({ data }) => setActivity(data)).catch(() => {});
-  }, [id, room?.auction?.price, room?.auction?.state, room?.status]);
+  }, [id, room?.status, room?.auction?.poolEntry, lastAnnouncement?.id]);
 
   useEffect(() => {
     if (auctionState !== 'live' || !room?.auction?.endsAt) {
@@ -91,16 +102,14 @@ export function LiveAuctionPage() {
     if (!activeEntry) return;
     setBusy(true);
     try {
-      await api.post(`/rooms/${id}/bids`, {
+      const { data } = await api.post(`/rooms/${id}/bids`, {
         playerId: activeEntry.playerId,
         poolEntryId: activeEntry._id,
         amount,
         quick: isQuick,
         requestId: generateRequestId()
       });
-      setQuickConfirm(null);
-      notify(`Bid accepted at ${formatRupees(amount)}`);
-      await refresh();
+      applyBidDelta(data);
     } catch (err) {
       notify(getErrorMessage(err, 'Bid rejected'), 'error');
     } finally {
@@ -111,9 +120,16 @@ export function LiveAuctionPage() {
   const runOrganizerAction = async (endpoint, body = {}, msg = '') => {
     setBusy(true);
     try {
-      await api.post(`/rooms/${id}/${endpoint}`, body);
+      const { data } = await api.post(`/rooms/${id}/${endpoint}`, body);
       if (msg) notify(msg);
-      await refresh();
+      if (endpoint === 'auction/pause' || endpoint === 'auction/resume' || (endpoint === 'auction/start' && activeEntry)) {
+        applyAuctionStateDelta(data);
+      } else {
+        await refresh();
+      }
+      if (endpoint === 'transitions/playing-xi') {
+        navigate(`/room/${id}/playing-xi`);
+      }
     } catch (err) {
       notify(getErrorMessage(err, 'Action failed'), 'error');
     } finally {
@@ -185,10 +201,20 @@ export function LiveAuctionPage() {
                 Round: <strong className="text-slate-200">{titleCase(room?.status)}</strong>
               </span>
             </div>
-            <div className="flex items-center gap-3 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
               <span>{players.filter((p) => p.status === 'sold').length} Sold</span>
               <span>·</span>
               <span>{upcomingPlayers.length} Remaining</span>
+              {isOrganizer && ['main', 'recall'].includes(room?.status) && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runOrganizerAction('transitions/playing-xi', { force: true }, 'Auction ended! Playing XI submission is now open.')}
+                  className="ml-1 rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-40 inline-flex items-center gap-1"
+                >
+                  <FlagOff size={12} /> End Auction
+                </button>
+              )}
             </div>
           </div>
 
@@ -567,7 +593,7 @@ export function LiveAuctionPage() {
                             key={qb.amount}
                             type="button"
                             disabled={disabled}
-                            onClick={() => setQuickConfirm({ jump: qb.amount, finalAmount: targetAmount })}
+                            onClick={() => placeBid(targetAmount, true)}
                             className="rounded-lg border border-slate-700 bg-slate-900 py-2 px-2 text-xs font-semibold text-amber-300 hover:border-amber-400 disabled:opacity-35 inline-flex items-center justify-center gap-1"
                           >
                             <Zap size={12} /> +{formatRupees(qb.amount).replace('₹', '')}
@@ -729,29 +755,6 @@ export function LiveAuctionPage() {
           </div>
         </section>
       </div>
-
-      <ConfirmModal
-        open={Boolean(quickConfirm)}
-        eyebrow="Quick Bid Confirmation"
-        title="Confirm Direct Jump Bid"
-        confirmLabel={`Confirm ${quickConfirm ? formatRupees(quickConfirm.finalAmount) : ''}`}
-        busy={busy}
-        onClose={() => setQuickConfirm(null)}
-        onConfirm={() => quickConfirm && placeBid(quickConfirm.finalAmount, true)}
-      >
-        <p>
-          You are placing a quick jump of{' '}
-          <strong className="text-amber-300">+{quickConfirm ? formatRupees(quickConfirm.jump) : ''}</strong> from{' '}
-          <strong>{formatRupees(currentPrice)}</strong>.
-        </p>
-        <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-center">
-          <div className="text-[10px] uppercase tracking-wider text-emerald-300">Exact Final Bid Amount</div>
-          <div className="font-display text-4xl font-extrabold text-emerald-300 mt-1">
-            {quickConfirm ? formatRupees(quickConfirm.finalAmount) : ''}
-          </div>
-        </div>
-        <p className="mt-3 text-xs text-slate-400">Accepted bids are final and cannot be withdrawn.</p>
-      </ConfirmModal>
 
       {unsoldModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">

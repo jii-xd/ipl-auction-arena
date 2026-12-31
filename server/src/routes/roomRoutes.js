@@ -17,7 +17,7 @@ import {
 } from '../services/auctionService.js';
 import { getRoomActivity, recordAudit } from '../services/auditService.js';
 import { listEvaluations, runTeamEvaluation } from '../services/evaluationService.js';
-import { transitionRoomPhase } from '../services/phaseService.js';
+import { checkAndAutoCompleteIfSquadsFull, transitionRoomPhase } from '../services/phaseService.js';
 import {
   addPlayersToRoomPool,
   createMasterPlayer,
@@ -69,8 +69,8 @@ import {
 export function createRoomRouter(emitter) {
   const router = Router();
 
-  const notifyRoom = (roomId, event, payload = null) => {
-    emitter?.emitRoomState(roomId, event, payload);
+  const notifyRoom = (roomId, event, payload = null, options = { fullSync: true }) => {
+    emitter?.emitRoomState(roomId, event, payload, options);
   };
 
   router.get(
@@ -367,8 +367,18 @@ export function createRoomRouter(emitter) {
     requireRoomAccess,
     requireOrganizer,
     asyncRoute(async (req, res) => {
+      const drewNewAutoPlayer = req.room.rules?.auctioneerMode === 'auto' && !req.room.auction?.poolEntry;
       const auction = await startAuction(req.room._id, req.user._id);
-      notifyRoom(req.room._id, 'auction:state', { state: 'live', endsAt: auction.endsAt });
+      if (drewNewAutoPlayer) {
+        notifyRoom(req.room._id, 'auction:nominated', { auto: true }, { fullSync: true });
+      } else {
+        notifyRoom(
+          req.room._id,
+          'auction:state',
+          { state: 'live', startedAt: auction.startedAt, endsAt: auction.endsAt, remainingMs: auction.remainingMs },
+          { fullSync: false }
+        );
+      }
       res.json(auction);
     })
   );
@@ -380,7 +390,12 @@ export function createRoomRouter(emitter) {
     requireOrganizer,
     asyncRoute(async (req, res) => {
       const auction = await pauseAuction(req.room._id, req.user._id);
-      notifyRoom(req.room._id, 'auction:state', { state: 'paused' });
+      notifyRoom(
+        req.room._id,
+        'auction:state',
+        { state: 'paused', endsAt: null, remainingMs: auction.remainingMs },
+        { fullSync: false }
+      );
       res.json(auction);
     })
   );
@@ -392,7 +407,12 @@ export function createRoomRouter(emitter) {
     requireOrganizer,
     asyncRoute(async (req, res) => {
       const auction = await resumeAuction(req.room._id, req.user._id);
-      notifyRoom(req.room._id, 'auction:state', { state: 'live', endsAt: auction.endsAt });
+      notifyRoom(
+        req.room._id,
+        'auction:state',
+        { state: 'live', startedAt: auction.startedAt, endsAt: auction.endsAt, remainingMs: auction.remainingMs },
+        { fullSync: false }
+      );
       res.json(auction);
     })
   );
@@ -412,7 +432,7 @@ export function createRoomRouter(emitter) {
         actorId: req.user._id,
         ...input
       });
-      notifyRoom(req.room._id, 'auction:bid', result);
+      notifyRoom(req.room._id, 'auction:bid', result, { fullSync: false });
       res.json(result);
     })
   );
@@ -426,6 +446,12 @@ export function createRoomRouter(emitter) {
       const input = settleSchema.parse(req.body);
       const result = await settleCurrentPlayer(req.room._id, req.user._id, input);
       notifyRoom(req.room._id, 'auction:settled', result);
+      if (req.room.rules?.auctioneerMode === 'auto') {
+        const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
+        if (!autoCheck.autoEnded) {
+          scheduleAutoNextPlayer(req.room._id, emitter, 1500);
+        }
+      }
       res.json(result);
     })
   );
@@ -447,7 +473,10 @@ export function createRoomRouter(emitter) {
       const result = await executeRTM(req.room._id, targetFranchiseId, req.user._id);
       notifyRoom(req.room._id, 'auction:settled', result);
       if (req.room.rules?.auctioneerMode === 'auto') {
-        scheduleAutoNextPlayer(req.room._id, emitter, 3000);
+        const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
+        if (!autoCheck.autoEnded) {
+          scheduleAutoNextPlayer(req.room._id, emitter, 1500);
+        }
       }
       res.json(result);
     })
@@ -497,7 +526,8 @@ export function createRoomRouter(emitter) {
     requireRoomAccess,
     requireOrganizer,
     asyncRoute(async (req, res) => {
-      const room = await transitionRoomPhase(req.room._id, req.params.phase, req.user._id);
+      const force = Boolean(req.body?.force);
+      const room = await transitionRoomPhase(req.room._id, req.params.phase, req.user._id, { force });
       if (room.rules?.auctioneerMode === 'auto' && ['main', 'recall'].includes(room.status)) {
         await autoPickAndStartNextPlayer(room._id, req.user._id);
       }

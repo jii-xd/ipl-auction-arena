@@ -535,17 +535,17 @@ export async function assignFranchiseOwner(roomId, franchiseId, email, actorId) 
   return franchise;
 }
 
-export async function getRoomSnapshot(roomId, userId) {
+export async function getSharedRoomSnapshot(roomId) {
   const room = await AuctionRoom.findById(roomId)
     .populate('organizer', 'name email')
     .populate('auction.player')
     .populate('auction.poolEntry')
-    .populate('auction.leader', 'name shortName color')
+    .populate('auction.leader', 'name shortName color logo')
     .lean();
 
   if (!room) throw fail('Room not found', 404);
 
-  const [franchises, poolEntries, retentions, unsoldEntries, trades, playingXIs] = await Promise.all([
+  const [franchises, poolEntries, retentions, unsoldEntries, trades, playingXIs, bids] = await Promise.all([
     Franchise.find({ room: roomId })
       .populate('owner', 'name email')
       .populate({
@@ -570,24 +570,28 @@ export async function getRoomSnapshot(roomId, userId) {
       .sort({ createdAt: -1 })
       .lean(),
     Trade.find({ room: roomId })
-      .populate('from', 'name shortName color owner')
-      .populate('to', 'name shortName color owner')
+      .populate('from', 'name shortName color logo owner')
+      .populate('to', 'name shortName color logo owner')
       .populate({ path: 'offeredPlayers', populate: { path: 'player' } })
       .populate({ path: 'requestedPlayers', populate: { path: 'player' } })
       .sort({ createdAt: -1 })
       .lean(),
     PlayingXI.find({ room: roomId })
-      .populate('franchise', 'name shortName color')
+      .populate('franchise', 'name shortName color logo')
       .populate({ path: 'players', populate: { path: 'player' } })
       .populate({ path: 'bench', populate: { path: 'player' } })
       .populate({ path: 'captain', populate: { path: 'player' } })
       .populate({ path: 'viceCaptain', populate: { path: 'player' } })
       .populate({ path: 'wicketkeeper', populate: { path: 'player' } })
-      .lean()
+      .lean(),
+    room.auction?.sessionId
+      ? Bid.find({ room: roomId, auctionSession: room.auction.sessionId })
+          .sort({ createdAt: -1 })
+          .limit(30)
+          .populate('franchise', 'name shortName color logo')
+          .lean()
+      : Promise.resolve([])
   ]);
-
-  const currentUserFranchise =
-    franchises.find((f) => f.owner && String(f.owner._id) === String(userId))?._id || null;
 
   const activePoolSerialized = room.auction?.poolEntry
     ? serializePoolEntry({
@@ -595,14 +599,6 @@ export async function getRoomSnapshot(roomId, userId) {
         player: room.auction.player
       })
     : null;
-
-  const bids = room.auction?.sessionId
-    ? await Bid.find({ room: roomId, auctionSession: room.auction.sessionId })
-        .sort({ createdAt: -1 })
-        .limit(30)
-        .populate('franchise', 'name shortName color')
-        .lean()
-    : [];
 
   return {
     room: {
@@ -633,8 +629,21 @@ export async function getRoomSnapshot(roomId, userId) {
       viceCaptain: serializePoolEntry(xi.viceCaptain),
       wicketkeeper: serializePoolEntry(xi.wicketkeeper)
     })),
-    currentUserFranchise,
     bids,
     serverNow: new Date().toISOString()
   };
+}
+
+export function personalizeSnapshot(sharedSnap, userId) {
+  const currentUserFranchise =
+    sharedSnap.franchises.find((f) => f.owner && String(f.owner._id) === String(userId))?._id || null;
+  return {
+    ...sharedSnap,
+    currentUserFranchise
+  };
+}
+
+export async function getRoomSnapshot(roomId, userId) {
+  const shared = await getSharedRoomSnapshot(roomId);
+  return personalizeSnapshot(shared, userId);
 }

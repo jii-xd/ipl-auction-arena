@@ -196,7 +196,7 @@ export function OrganizerDeskPage() {
               disabled={busy}
               onClick={() =>
                 runAction(
-                  () => api.post(`/rooms/${id}/transitions/playing-xi`),
+                  () => api.post(`/rooms/${id}/transitions/playing-xi`, { force: true }),
                   'Playing XI submission opened!',
                   `/room/${id}/playing-xi`
                 )
@@ -210,7 +210,7 @@ export function OrganizerDeskPage() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => runAction(() => api.post(`/rooms/${id}/transitions/complete`), 'Auction room marked Complete!')}
+              onClick={() => runAction(() => api.post(`/rooms/${id}/transitions/complete`, { force: true }), 'Auction room marked Complete!')}
               className="rounded-xl bg-emerald-400 px-4 py-2 text-xs font-bold text-slate-950 inline-flex items-center gap-1.5"
             >
               <CheckCircle2 size={15} /> Complete Auction Room

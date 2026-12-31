@@ -41,13 +41,15 @@ function RoomShellInner() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [busyTradeId, setBusyTradeId] = useState('');
   const prevTradeCountRef = useRef(0);
+  const lastHandledRedirectRef = useRef(0);
 
   const isAutoMode = room?.rules?.auctioneerMode === 'auto';
   const canPickTeam = Boolean(room) && (!isOrganizer || isAutoMode);
 
-  // Redirect every participant inside the room to Live Auction tab when Main / Recall starts
+  // Redirect once per room phase transition into Main / Recall without blocking tab switching afterward
   useEffect(() => {
-    if (!auctionRedirectEvent || !id) return;
+    if (!auctionRedirectEvent || auctionRedirectEvent === lastHandledRedirectRef.current || !id) return;
+    lastHandledRedirectRef.current = auctionRedirectEvent;
     const livePath = `/room/${id}`;
     if (location.pathname !== livePath && location.pathname !== `${livePath}/`) {
       navigate(livePath);

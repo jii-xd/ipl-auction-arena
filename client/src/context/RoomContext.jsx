@@ -49,6 +49,60 @@ export function RoomProvider({ roomId, children }) {
     setError('');
   }, []);
 
+  const applyBidDelta = useCallback((payload) => {
+    if (!payload) return;
+    setSnapshot((prev) => {
+      if (!prev?.room?.auction) return prev;
+      const incomingId = payload.bid?._id ? String(payload.bid._id) : null;
+      const existingBids = prev.bids || [];
+      const nextBids =
+        payload.bid && (!incomingId || !existingBids.some((b) => String(b._id) === incomingId))
+          ? [payload.bid, ...existingBids].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, 30)
+          : existingBids;
+
+      const currentPrice = prev.room.auction.price || 0;
+      const hasLeader = Boolean(prev.room.auction.leader);
+      const isNewer = !hasLeader || (payload.price || 0) > currentPrice;
+
+      return {
+        ...prev,
+        room: {
+          ...prev.room,
+          auction: isNewer
+            ? {
+                ...prev.room.auction,
+                price: payload.price ?? prev.room.auction.price,
+                leader: payload.leader ?? prev.room.auction.leader,
+                endsAt: payload.endsAt !== undefined ? payload.endsAt : prev.room.auction.endsAt,
+                remainingMs: payload.remainingMs ?? prev.room.auction.remainingMs
+              }
+            : prev.room.auction
+        },
+        bids: nextBids
+      };
+    });
+  }, []);
+
+  const applyAuctionStateDelta = useCallback((payload) => {
+    if (!payload) return;
+    setSnapshot((prev) => {
+      if (!prev?.room?.auction) return prev;
+      return {
+        ...prev,
+        room: {
+          ...prev.room,
+          auction: {
+            ...prev.room.auction,
+            state: payload.state ?? prev.room.auction.state,
+            startedAt: payload.startedAt !== undefined ? payload.startedAt : prev.room.auction.startedAt,
+            endsAt: payload.endsAt !== undefined ? payload.endsAt : prev.room.auction.endsAt,
+            remainingMs: payload.remainingMs !== undefined ? payload.remainingMs : prev.room.auction.remainingMs
+          }
+        }
+      };
+    });
+  }, []);
+
   const refresh = useCallback(async () => {
     if (!getAuthToken()) return null;
     try {
@@ -94,6 +148,14 @@ export function RoomProvider({ roomId, children }) {
       socket.emit('state:request', { roomId });
     });
 
+    socket.on('auction:bid', (payload) => {
+      applyBidDelta(payload);
+    });
+
+    socket.on('auction:state', (payload) => {
+      applyAuctionStateDelta(payload);
+    });
+
     socket.on('room:phase', (payload) => {
       socket.emit('state:request', { roomId });
       if (payload?.status === 'main' || payload?.status === 'recall') {
@@ -101,18 +163,18 @@ export function RoomProvider({ roomId, children }) {
         notify(
           payload.status === 'recall' ? 'Single recall round started! Redirecting to Live Auction.' : 'Main auction started! Redirecting to Live Auction.'
         );
+      } else if (payload?.status === 'playing-xi') {
+        notify(
+          payload.autoCompleted
+            ? 'All squads filled 25 players! Auction automatically completed — submit Playing XI.'
+            : 'Auction ended! Playing XI submission is now open.',
+          'gold'
+        );
       }
     });
 
-    socket.on('auction:state', (payload) => {
-      socket.emit('state:request', { roomId });
-      if (payload?.state === 'live') {
-        setAuctionRedirectEvent(Date.now());
-      }
-    });
-
-    socket.on('trade:updated', () => {
-      socket.emit('state:request', { roomId });
+    socket.on('auction:pool-empty', (payload) => {
+      if (payload?.message) notify(payload.message, 'gold');
     });
 
     socket.on('auction:settled', (result) => {
@@ -133,7 +195,7 @@ export function RoomProvider({ roomId, children }) {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [ready, roomId, applySnapshot, notify]);
+  }, [ready, roomId, applySnapshot, applyBidDelta, applyAuctionStateDelta, notify]);
 
   const room = snapshot?.room || null;
   const franchises = snapshot?.franchises || [];
@@ -170,6 +232,8 @@ export function RoomProvider({ roomId, children }) {
         lastAnnouncement,
         serverOffsetMs,
         auctionRedirectEvent,
+        applyBidDelta,
+        applyAuctionStateDelta,
         refresh
       }}
     >

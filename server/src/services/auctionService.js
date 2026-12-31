@@ -12,6 +12,8 @@ import { formatRupees, nextIncrement, nextNormalBid } from '../utils/currency.js
 import { fail } from '../utils/errors.js';
 import { runAtomic, sessionOpt } from '../utils/transaction.js';
 import { recordAudit } from './auditService.js';
+import { cancelAutoNextPlayer, hasPendingAutoTimer, registerAutoNextTimer } from './autoTimerRegistry.js';
+import { checkAndAutoCompleteIfSquadsFull } from './phaseService.js';
 
 export async function nominatePlayer(roomId, poolEntryId, actorId, { allowInAuto = false } = {}) {
   return runAtomic(async (session) => {
@@ -356,34 +358,86 @@ export async function acceptBid({
     });
     room.auction.endsAt = endsAt;
     room.auction.remainingMs = durationMs;
-    await room.save(sessionOpt(session));
 
-    await AuctionSession.updateOne(
-      { _id: room.auction.sessionId },
-      { $set: { currentPrice: amount, leadingFranchise: team._id, endsAt } },
-      sessionOpt(session)
-    );
+    const persistAuxWrites = async () => {
+      await AuctionSession.updateOne(
+        { _id: room.auction.sessionId },
+        { $set: { currentPrice: amount, leadingFranchise: team._id, endsAt } },
+        sessionOpt(session)
+      );
 
-    const [bid] = await Bid.create(
-      [
+      const [createdBid] = await Bid.create(
+        [
+          {
+            room: roomId,
+            auctionSession: room.auction.sessionId,
+            poolEntry: entry._id,
+            player: entry.player._id,
+            franchise: team._id,
+            amount,
+            incrementUsed,
+            isQuickBid: quick,
+            requestId,
+            actor: actorId
+          }
+        ],
+        sessionOpt(session)
+      );
+
+      await recordAudit(
         {
           room: roomId,
-          auctionSession: room.auction.sessionId,
-          poolEntry: entry._id,
-          player: entry.player._id,
-          franchise: team._id,
-          amount,
-          incrementUsed,
-          isQuickBid: quick,
-          requestId,
-          actor: actorId
-        }
-      ],
-      sessionOpt(session)
-    );
+          actor: actorId,
+          actorRole: 'owner',
+          action: 'bid.accepted',
+          targetType: 'Bid',
+          targetId: createdBid._id,
+          details: {
+            playerId: entry.player._id,
+            playerName: entry.player.name,
+            franchiseId: team._id,
+            franchiseName: team.shortName || team.name,
+            amount,
+            quick
+          }
+        },
+        session
+      );
 
-    await recordAudit(
-      {
+      return createdBid;
+    };
+
+    let bid;
+    if (session) {
+      await room.save(sessionOpt(session));
+      bid = await persistAuxWrites();
+    } else {
+      const [, [createdBid]] = await Promise.all([
+        room.save(),
+        Promise.all([
+          Bid.create([
+            {
+              room: roomId,
+              auctionSession: room.auction.sessionId,
+              poolEntry: entry._id,
+              player: entry.player._id,
+              franchise: team._id,
+              amount,
+              incrementUsed,
+              isQuickBid: quick,
+              requestId,
+              actor: actorId
+            }
+          ]),
+          AuctionSession.updateOne(
+            { _id: room.auction.sessionId },
+            { $set: { currentPrice: amount, leadingFranchise: team._id, endsAt } }
+          )
+        ])
+      ]);
+      bid = createdBid[0];
+      // Record audit without blocking the hot bid path when standalone Mongo is active
+      recordAudit({
         room: roomId,
         actor: actorId,
         actorRole: 'owner',
@@ -398,18 +452,26 @@ export async function acceptBid({
           amount,
           quick
         }
-      },
-      session
-    );
+      }).catch(() => {});
+    }
+
+    const franchiseSummary = {
+      _id: team._id,
+      name: team.name,
+      shortName: team.shortName,
+      color: team.color,
+      logo: team.logo || ''
+    };
 
     return {
       bid: {
         ...bid.toObject(),
-        franchise: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color }
+        franchise: franchiseSummary
       },
       price: amount,
-      leader: { _id: team._id, name: team.name, shortName: team.shortName, color: team.color },
-      endsAt
+      leader: franchiseSummary,
+      endsAt,
+      remainingMs: durationMs
     };
   }, `room:${roomId}`);
 }
@@ -983,27 +1045,24 @@ export async function autoPickAndStartNextPlayer(roomId, actorId = null) {
   }, `room:${roomId}`);
 }
 
-const pendingAutoNextTimers = new Set();
-
-export function scheduleAutoNextPlayer(roomId, emitter, delayMs = 3000) {
-  const key = String(roomId);
-  if (pendingAutoNextTimers.has(key)) return;
-  pendingAutoNextTimers.add(key);
-
-  setTimeout(async () => {
+export function scheduleAutoNextPlayer(roomId, emitter, delayMs = 1500) {
+  registerAutoNextTimer(roomId, delayMs, async () => {
     try {
+      const autoCheck = await checkAndAutoCompleteIfSquadsFull(roomId, emitter);
+      if (autoCheck.autoEnded) return;
+
       const result = await autoPickAndStartNextPlayer(roomId);
-      if (result && !result.completedPool) {
+      if (result && result.completedPool) {
+        emitter?.emitRoomState(roomId, 'auction:pool-empty', {
+          message: 'No remaining players in current round. End auction anytime or open recall round.'
+        });
+      } else if (result) {
         emitter?.emitRoomState(roomId, 'auction:nominated', { auto: true });
-      } else {
-        emitter?.emitRoomState(roomId, 'state:dirty');
       }
     } catch (err) {
       console.error('[AutoAuctioneer Next Error]', err);
-    } finally {
-      pendingAutoNextTimers.delete(key);
     }
-  }, delayMs);
+  });
 }
 
 export function startAutoAuctionLoop(emitter) {
@@ -1020,8 +1079,7 @@ export function startAutoAuctionLoop(emitter) {
         .lean();
 
       for (const rm of expiredRooms) {
-        const key = String(rm._id);
-        if (pendingAutoNextTimers.has(key)) continue;
+        if (hasPendingAutoTimer(rm._id)) continue;
 
         try {
           const outcome = rm.auction?.leader ? 'sold' : 'unsold';
@@ -1030,7 +1088,11 @@ export function startAutoAuctionLoop(emitter) {
             addToUnsold: outcome === 'unsold'
           });
           emitter?.emitRoomState(rm._id, 'auction:settled', settled);
-          scheduleAutoNextPlayer(rm._id, emitter, 3000);
+
+          const autoCheck = await checkAndAutoCompleteIfSquadsFull(rm._id, emitter);
+          if (!autoCheck.autoEnded) {
+            scheduleAutoNextPlayer(rm._id, emitter, 1500);
+          }
         } catch {
           // Ignore transient lock contention; next tick will handle
         }
@@ -1038,10 +1100,12 @@ export function startAutoAuctionLoop(emitter) {
     } catch (err) {
       console.error('[AutoAuctioneer Tick Error]', err);
     }
-  }, 1000);
+  }, 500);
 
   return () => clearInterval(intervalId);
 }
+
+export { cancelAutoNextPlayer };
 
 export async function correctAuctionError(roomId, actorId, { type, note }) {
   return runAtomic(async (session) => {

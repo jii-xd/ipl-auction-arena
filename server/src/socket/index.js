@@ -1,8 +1,25 @@
 import { AuctionRoom, Franchise } from '../models/index.js';
 import { verifyToken } from '../middleware/auth.js';
-import { getRoomSnapshot } from '../services/roomService.js';
+import { getRoomSnapshot, getSharedRoomSnapshot, personalizeSnapshot } from '../services/roomService.js';
 
 export function attachSocketHandlers(io) {
+  const inflightShared = new Map();
+
+  const getCoalescedSharedSnapshot = (roomId) => {
+    const key = String(roomId);
+    if (!inflightShared.has(key)) {
+      const promise = getSharedRoomSnapshot(roomId).finally(() => {
+        setTimeout(() => {
+          if (inflightShared.get(key) === promise) {
+            inflightShared.delete(key);
+          }
+        }, 80);
+      });
+      inflightShared.set(key, promise);
+    }
+    return inflightShared.get(key);
+  };
+
   io.use(async (socket, next) => {
     try {
       const token = socket.handshake.auth?.token;
@@ -46,8 +63,8 @@ export function attachSocketHandlers(io) {
     socket.on('state:request', async ({ roomId }) => {
       try {
         if (!roomId || !socket.rooms.has(String(roomId))) return;
-        const snap = await getRoomSnapshot(roomId, socket.userId);
-        socket.emit('state', snap);
+        const shared = await getCoalescedSharedSnapshot(roomId);
+        socket.emit('state', personalizeSnapshot(shared, socket.userId));
       } catch {
         // Ignore transient disconnect
       }
@@ -55,12 +72,15 @@ export function attachSocketHandlers(io) {
   });
 
   return {
-    emitRoomState(roomId, event = 'state', payload = null) {
+    emitRoomState(roomId, event = 'state', payload = null, { fullSync = true } = {}) {
       const key = String(roomId);
+      inflightShared.delete(key);
       if (payload) {
         io.to(key).emit(event, payload);
       }
-      io.to(key).emit('state:dirty', { roomId: key, event, at: new Date().toISOString() });
+      if (fullSync) {
+        io.to(key).emit('state:dirty', { roomId: key, event, at: new Date().toISOString() });
+      }
     }
   };
 }

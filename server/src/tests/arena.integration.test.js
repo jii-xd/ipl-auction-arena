@@ -740,4 +740,113 @@ test('automated auctioneer mode lets host pick a team, blocks manual player sele
     body: { playerId: active.playerId, amount: active.basePrice, requestId: crypto.randomUUID() }
   });
   assert.equal(hostBid.status, 200);
+
+  // Organizer can end the automated auction at any time even with active lot & unprocessed players
+  const forceEndAuto = await req(`/rooms/${room._id}/transitions/playing-xi`, {
+    method: 'POST',
+    token: hostToken,
+    body: { force: true }
+  });
+  assert.equal(forceEndAuto.status, 200);
+  assert.equal(forceEndAuto.data.status, 'playing-xi');
+  assert.equal(forceEndAuto.data.auction.poolEntry, null);
+});
+
+test('automated mode ends automatically ONLY when participating squads fill maxSquad (25) players, and manual mode supports force end anytime', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'AutoComplete Org', role: 'organizer' } });
+  const orgToken = orgRes.data.token;
+
+  // 1. Test Manual mode force-end anytime
+  const manualRoomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Manual Early End', isPublic: true, seedStandardTeams: true, seedSamplePlayers: true, rules: { auctioneerMode: 'manual' } }
+  });
+  const manualRoom = manualRoomRes.data;
+  await req(`/rooms/${manualRoom._id}/transitions/main`, { method: 'POST', token: orgToken });
+  let mSnap = (await req(`/rooms/${manualRoom._id}`, { token: orgToken })).data;
+  const firstPool = mSnap.players.find((p) => p.status === 'available');
+  await req(`/rooms/${manualRoom._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: firstPool._id } });
+  const forceManualEnd = await req(`/rooms/${manualRoom._id}/transitions/playing-xi`, {
+    method: 'POST',
+    token: orgToken,
+    body: { force: true }
+  });
+  assert.equal(forceManualEnd.status, 200);
+  assert.equal(forceManualEnd.data.status, 'playing-xi');
+
+  // 2. Test Automated mode auto-ends ONLY when participating teams fill 25 players
+  const autoRoomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'Auto 25 Squad End',
+      isPublic: true,
+      seedStandardTeams: true,
+      seedSamplePlayers: true,
+      rules: { auctioneerMode: 'auto', maxSquad: 25 }
+    }
+  });
+  const autoRoom = autoRoomRes.data;
+  let aSnap = (await req(`/rooms/${autoRoom._id}`, { token: orgToken })).data;
+  const team = aSnap.franchises[0];
+  await req(`/rooms/${autoRoom._id}/franchises/${team._id}/claim`, { method: 'POST', token: orgToken });
+
+  // Give claimed team 24 players first -> still stays in main after settling 24th/any unsold
+  const fillEntries = [];
+  for (let i = 0; i < 24; i += 1) {
+    const p = await Player.create({ name: `AutoFill-${i}`, nationality: 'India', overseas: false, role: 'Batter' });
+    const entry = await AuctionPool.create({
+      room: autoRoom._id,
+      player: p._id,
+      set: 'Batters',
+      order: 1000 + i,
+      basePrice: 50 * LAKH,
+      originalBasePrice: 50 * LAKH,
+      franchise: team._id,
+      soldPrice: 50 * LAKH,
+      acquiredType: 'auction',
+      status: 'sold'
+    });
+    fillEntries.push(entry._id);
+  }
+  await Franchise.updateOne({ _id: team._id }, { $set: { players: fillEntries } });
+
+  await req(`/rooms/${autoRoom._id}/transitions/main`, { method: 'POST', token: orgToken });
+  aSnap = (await req(`/rooms/${autoRoom._id}`, { token: orgToken })).data;
+  const activeLot = aSnap.room.auction.activeEntry;
+  assert.ok(activeLot);
+
+  // If settled UNSOLD at 24 players, does NOT auto-end
+  await req(`/rooms/${autoRoom._id}/auction/settle`, {
+    method: 'POST',
+    token: orgToken,
+    body: { outcome: 'unsold', addToUnsold: false }
+  });
+  let afterUnsold = (await req(`/rooms/${autoRoom._id}`, { token: orgToken })).data;
+  assert.equal(afterUnsold.room.status, 'main');
+
+  // Re-draw or pick next player (if not already auto-scheduled yet, wait briefly or trigger start if idle)
+  if (!afterUnsold.room.auction.poolEntry) {
+    await req(`/rooms/${autoRoom._id}/auction/start`, { method: 'POST', token: orgToken });
+    afterUnsold = (await req(`/rooms/${autoRoom._id}`, { token: orgToken })).data;
+  }
+  const lot25 = afterUnsold.room.auction.activeEntry;
+  assert.ok(lot25);
+
+  // Bid with team -> 25th player settled SOLD -> automatically ends auction into playing-xi!
+  await req(`/rooms/${autoRoom._id}/bids`, {
+    method: 'POST',
+    token: orgToken,
+    body: { playerId: lot25.playerId, amount: lot25.basePrice, requestId: crypto.randomUUID() }
+  });
+  await req(`/rooms/${autoRoom._id}/auction/settle`, {
+    method: 'POST',
+    token: orgToken,
+    body: { outcome: 'sold' }
+  });
+
+  const finalSnap = (await req(`/rooms/${autoRoom._id}`, { token: orgToken })).data;
+  assert.equal(finalSnap.room.status, 'playing-xi');
+  assert.equal(finalSnap.franchises.find((f) => f._id === team._id).players.length, 25);
 });
