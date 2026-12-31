@@ -407,6 +407,21 @@ export async function createFranchise(roomId, input, actorId) {
   }, `room:${roomId}`);
 }
 
+async function hasUserOrFranchiseTradeActivity(roomId, userId, franchiseId = null, session = null) {
+  const or = [
+    { proposedBy: userId },
+    { receivingApprovedBy: userId },
+    { 'approvals.user': userId }
+  ];
+  if (franchiseId) {
+    or.push(
+      { from: franchiseId, status: { $in: ['proposed', 'awaiting_organizer', 'approved', 'executed'] } },
+      { to: franchiseId, status: { $in: ['awaiting_organizer', 'approved', 'executed'] } }
+    );
+  }
+  return Boolean(await Trade.exists({ room: roomId, $or: or }).session(session));
+}
+
 export async function claimFranchise(roomId, franchiseId, userId, actorName = '') {
   return runAtomic(async (session) => {
     const room = await AuctionRoom.findById(roomId).session(session);
@@ -424,6 +439,11 @@ export async function claimFranchise(roomId, franchiseId, userId, actorName = ''
 
     if (existingOwn) {
       throw fail(`You already picked ${existingOwn.name}. Release it before picking another team.`, 409);
+    }
+
+    const hasTraded = await hasUserOrFranchiseTradeActivity(roomId, userId, null, session);
+    if (hasTraded) {
+      throw fail('You cannot switch to another team after performing a trade operation', 403, 'TEAM_SWITCH_LOCKED');
     }
 
     const claimed = await Franchise.findOneAndUpdate(
@@ -475,6 +495,15 @@ export async function releaseFranchise(roomId, franchiseId, actor) {
     const isCurrentOwner = team.owner && team.owner.equals(actor._id);
     if (!isOrg && !isCurrentOwner) {
       throw fail('You cannot release a franchise you do not control', 403);
+    }
+
+    if (!['setup', 'retention'].includes(room.status) && (isCurrentOwner || !isOrg)) {
+      throw fail('Cannot release or switch teams after the auction has started', 403, 'TEAM_SWITCH_LOCKED');
+    }
+
+    const hasTraded = await hasUserOrFranchiseTradeActivity(roomId, actor._id, team._id, session);
+    if (hasTraded && (isCurrentOwner || !isOrg)) {
+      throw fail('Cannot release or switch teams after performing a trade operation', 403, 'TEAM_SWITCH_LOCKED');
     }
 
     team.owner = null;

@@ -12,6 +12,7 @@ import {
   Database,
   Gavel,
   Layers,
+  Lock,
   Menu,
   RotateCcw,
   Settings,
@@ -59,6 +60,30 @@ function RoomShellInner() {
 
   const isAutoMode = room?.rules?.auctioneerMode === 'auto';
   const canPickTeam = Boolean(room) && (!isOrganizer || isAutoMode);
+  const auctionStarted = room ? !['setup', 'retention'].includes(room.status) : false;
+
+  const hasPerformedTrade = useMemo(() => {
+    const userIdStr = String(user?.id || user?._id || '');
+    const myIdStr = myFranchise ? String(myFranchise._id) : '';
+    return (trades || []).some((t) => {
+      const fromId = String(t.from?._id || t.from || '');
+      const toId = String(t.to?._id || t.to || '');
+      const proposedBy = String(t.proposedBy?._id || t.proposedBy || '');
+      const recvBy = String(t.receivingApprovedBy?._id || t.receivingApprovedBy || '');
+      const actedApproval = (t.approvals || []).some((a) => String(a.user?._id || a.user || '') === userIdStr);
+      if (userIdStr && (proposedBy === userIdStr || recvBy === userIdStr || actedApproval)) return true;
+      if (myIdStr && t.status === 'executed' && (fromId === myIdStr || toId === myIdStr)) return true;
+      if (myIdStr && fromId === myIdStr && ['proposed', 'awaiting_organizer', 'approved'].includes(t.status)) return true;
+      if (myIdStr && toId === myIdStr && ['awaiting_organizer', 'approved'].includes(t.status)) return true;
+      return false;
+    });
+  }, [trades, user?.id, user?._id, myFranchise]);
+
+  const releaseBlockedReason = auctionStarted
+    ? 'Team locked after auction starts'
+    : hasPerformedTrade
+      ? 'Team locked after trade activity'
+      : '';
 
   // Redirect once per room phase transition into Main / Recall without blocking tab switching afterward
   useEffect(() => {
@@ -359,14 +384,23 @@ function RoomShellInner() {
           <div className="flex items-center gap-2.5">
             {canPickTeam && (
               myFranchise ? (
-                <button
-                  type="button"
-                  disabled={busySeat}
-                  onClick={releaseTeam}
-                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400"
-                >
-                  Release {myFranchise.shortName}
-                </button>
+                releaseBlockedReason ? (
+                  <span
+                    title={releaseBlockedReason}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/70 px-3 py-1.5 text-xs font-semibold text-slate-400 cursor-not-allowed"
+                  >
+                    <Lock size={12} /> {myFranchise.shortName} Locked
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busySeat}
+                    onClick={releaseTeam}
+                    className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:border-amber-400"
+                  >
+                    Switch / Release {myFranchise.shortName}
+                  </button>
+                )
               ) : (
                 <button
                   type="button"

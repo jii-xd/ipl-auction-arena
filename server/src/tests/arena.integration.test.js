@@ -850,3 +850,64 @@ test('automated mode ends automatically ONLY when participating squads fill maxS
   assert.equal(finalSnap.room.status, 'playing-xi');
   assert.equal(finalSnap.franchises.find((f) => f._id === team._id).players.length, 25);
 });
+
+test('players can switch teams before trade or auction start, but cannot release/switch after trading or starting auction', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'Switch Lock Org', role: 'organizer' } });
+  const orgToken = orgRes.data.token;
+  const p1Res = await req('/auth/guest', { method: 'POST', body: { name: 'Trader Player' } });
+  const p2Res = await req('/auth/guest', { method: 'POST', body: { name: 'Auction Player' } });
+  const p1Token = p1Res.data.token;
+  const p2Token = p2Res.data.token;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: { name: 'Switch Lock Room', isPublic: true, seedStandardTeams: true, seedSamplePlayers: true }
+  });
+  const room = roomRes.data;
+  await req('/rooms/join', { method: 'POST', token: p1Token, body: { code: room.code } });
+  await req('/rooms/join', { method: 'POST', token: p2Token, body: { code: room.code } });
+
+  const snap = (await req(`/rooms/${room._id}`, { token: p1Token })).data;
+  const csk = snap.franchises.find((f) => f.shortName === 'CSK');
+  const mi = snap.franchises.find((f) => f.shortName === 'MI');
+  const rcb = snap.franchises.find((f) => f.shortName === 'RCB');
+
+  // Before trade & before auction starts: p1 can pick CSK, release it, and switch to MI
+  assert.equal((await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: p1Token })).status, 200);
+  assert.equal((await req(`/rooms/${room._id}/franchises/${csk._id}/release`, { method: 'POST', token: p1Token })).status, 200);
+  assert.equal((await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, { method: 'POST', token: p1Token })).status, 200);
+
+  // p2 claims RCB and gets one retained player each for MI and RCB for pre-auction trade
+  assert.equal((await req(`/rooms/${room._id}/franchises/${rcb._id}/claim`, { method: 'POST', token: p2Token })).status, 200);
+  const miCandidate = snap.players.find((p) => p.previousFranchise === 'MI');
+  await req(`/rooms/${room._id}/retention`, { method: 'POST', token: p1Token, body: { playerIds: [miCandidate._id] } });
+
+  // p1 performs a trade operation (proposes player-for-cash trade to RCB)
+  const tradeRes = await req(`/rooms/${room._id}/trades`, {
+    method: 'POST',
+    token: p1Token,
+    body: {
+      type: 'player_for_cash',
+      toFranchiseId: rcb._id,
+      offeredPlayerIds: [miCandidate._id],
+      requestedPlayerIds: [],
+      cash: 1 * CRORE,
+      cashDirection: 'to_from'
+    }
+  });
+  assert.equal(tradeRes.status, 201);
+
+  // After trade operation, p1 CANNOT release MI
+  const relAfterTrade = await req(`/rooms/${room._id}/franchises/${mi._id}/release`, { method: 'POST', token: p1Token });
+  assert.equal(relAfterTrade.status, 403);
+
+  // p2 (RCB) hasn't acted on the trade yet, so before auction starts p2 can still release & switch back
+  assert.equal((await req(`/rooms/${room._id}/franchises/${rcb._id}/release`, { method: 'POST', token: p2Token })).status, 200);
+  assert.equal((await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: p2Token })).status, 200);
+
+  // Start Main Auction -> now p2 CANNOT release CSK after auction has started
+  assert.equal((await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken })).status, 200);
+  const relAfterStart = await req(`/rooms/${room._id}/franchises/${csk._id}/release`, { method: 'POST', token: p2Token });
+  assert.equal(relAfterStart.status, 403);
+});
