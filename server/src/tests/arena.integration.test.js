@@ -1114,3 +1114,65 @@ test('organizer and player reconnecting/refreshing via token and Socket.IO retai
   sOrg.disconnect();
   sPlayer.disconnect();
 });
+
+test('emergency name-matching entry restores existing Organizer and Player accounts in the same room without creating duplicates', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'BalajiHost', role: 'organizer' } });
+  const orgToken = orgRes.data.token;
+  const orgUser = orgRes.data.user;
+
+  const pRes = await req('/auth/guest', { method: 'POST', body: { name: 'ViratPlayer' } });
+  const pToken = pRes.data.token;
+  const pUser = pRes.data.user;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'Name Match Recovery Room',
+      isPublic: true,
+      seedStandardTeams: true,
+      seedSamplePlayers: true,
+      rules: { auctioneerMode: 'auto' }
+    }
+  });
+  const room = roomRes.data;
+  await req('/rooms/join', { method: 'POST', token: pToken, body: { code: room.code } });
+  const snap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  const csk = snap.franchises.find((f) => f.shortName === 'CSK');
+  const mi = snap.franchises.find((f) => f.shortName === 'MI');
+  await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, { method: 'POST', token: pToken });
+
+  // Organizer lost storage/token and re-enters via /rooms/enter with case-insensitive name
+  const recoverOrg = await req('/rooms/enter', {
+    method: 'POST',
+    body: { name: 'balajihost', roomId: room._id }
+  });
+  assert.equal(recoverOrg.status, 200);
+  assert.equal(recoverOrg.data.matchedExisting, true);
+  assert.equal(String(recoverOrg.data.user._id), String(orgUser._id));
+  assert.equal(recoverOrg.data.user.role, 'organizer');
+  const orgSnapAfter = (await req(`/rooms/${room._id}`, { token: recoverOrg.data.token })).data;
+  assert.equal(String(orgSnapAfter.currentUserFranchise), String(csk._id));
+
+  // Player lost storage/token and re-enters via inviteToken/code with matching name
+  const recoverPlayer = await req('/rooms/enter', {
+    method: 'POST',
+    body: { name: '  viratplayer ', code: room.code }
+  });
+  assert.equal(recoverPlayer.status, 200);
+  assert.equal(recoverPlayer.data.matchedExisting, true);
+  assert.equal(String(recoverPlayer.data.user._id), String(pUser._id));
+  const pSnapAfter = (await req(`/rooms/${room._id}`, { token: recoverPlayer.data.token })).data;
+  assert.equal(String(pSnapAfter.currentUserFranchise), String(mi._id));
+
+  // Unmatched name joins cleanly as a new spectator guest
+  const freshJoin = await req('/rooms/enter', {
+    method: 'POST',
+    body: { name: 'FreshFriend', inviteToken: room.inviteToken }
+  });
+  assert.equal(freshJoin.status, 200);
+  assert.equal(freshJoin.data.matchedExisting, false);
+  assert.equal(freshJoin.data.user.role, 'spectator');
+  assert.equal(freshJoin.data.user.name, 'FreshFriend');
+});

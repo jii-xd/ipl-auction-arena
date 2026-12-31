@@ -9,7 +9,7 @@ const RoomContext = createContext(null);
 export const useRoom = () => useContext(RoomContext);
 
 export function RoomProvider({ roomId, children }) {
-  const { user, ensureGuestSession, notify } = useAuth();
+  const { user, ensureGuestSession, applyAuthenticatedSession, notify } = useAuth();
   const [snapshot, setSnapshot] = useState(null);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -36,10 +36,17 @@ export function RoomProvider({ roomId, children }) {
       if (clean.length < 2) {
         throw new Error('Please enter your name (at least 2 characters)');
       }
-      await ensureGuestSession({ name: clean, role: 'spectator' });
+      const { data } = await api.post('/rooms/enter', { name: clean, roomId });
+      applyAuthenticatedSession(data.token, data.user, {
+        roomId: data.room._id,
+        roomCode: data.room.code
+      });
+      if (data.matchedExisting) {
+        notify(`Welcome back, ${data.user.name}! Restored your ${data.user.role === 'organizer' ? 'Organizer' : 'player'} session.`);
+      }
       setReady(true);
     },
-    [ensureGuestSession]
+    [roomId, applyAuthenticatedSession, notify]
   );
 
   const applySnapshot = useCallback((nextSnap) => {

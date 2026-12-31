@@ -23,6 +23,8 @@ import {
 import { fail } from '../utils/errors.js';
 import { runAtomic, sessionOpt } from '../utils/transaction.js';
 import { recordAudit } from './auditService.js';
+import { createGuestSession, sanitizeUser } from './authService.js';
+import { signToken } from '../middleware/auth.js';
 
 export function serializePoolEntry(entry) {
   if (!entry) return null;
@@ -266,6 +268,84 @@ export async function joinRoom({ code, inviteToken, userId }) {
     details: { via: inviteToken ? 'inviteLink' : 'code' }
   });
   return room;
+}
+
+/**
+ * Emergency/frictionless room entry by name:
+ * If the entered name matches an existing guest participant already in the room
+ * (checking Organizer first, then Franchise owners, then room members),
+ * log back into that exact user account instead of creating a duplicate user.
+ */
+export async function enterRoomByName({ name, code, inviteToken, roomId }) {
+  const cleanName = (name || '').trim();
+  if (cleanName.length < 2) {
+    throw fail('Please enter your name (at least 2 characters)', 400);
+  }
+
+  let room = null;
+  if (inviteToken) {
+    room = await AuctionRoom.findOne({ inviteToken }).populate('organizer').populate('members');
+  } else if (code) {
+    room = await AuctionRoom.findOne({ code: code.toUpperCase().trim() }).populate('organizer').populate('members');
+  } else if (roomId) {
+    room = await AuctionRoom.findById(roomId).populate('organizer').populate('members');
+  }
+
+  if (!room) {
+    throw fail('Auction room not found for that code or invitation link', 404, 'ROOM_NOT_FOUND');
+  }
+
+  const normalized = cleanName.toLowerCase();
+  const franchises = await Franchise.find({ room: room._id, owner: { $ne: null } }).populate('owner');
+  const candidates = [];
+  if (room.organizer) candidates.push(room.organizer);
+  for (const f of franchises) {
+    if (f.owner) candidates.push(f.owner);
+  }
+  for (const m of room.members || []) {
+    if (m) candidates.push(m);
+  }
+
+  const matchedUser = candidates.find(
+    (u) =>
+      u &&
+      typeof u.name === 'string' &&
+      u.name.trim().toLowerCase() === normalized &&
+      String(u.email || '').endsWith('@guest.arena.local')
+  );
+
+  if (matchedUser) {
+    await AuctionRoom.updateOne({ _id: room._id }, { $addToSet: { members: matchedUser._id } });
+    return {
+      token: signToken(matchedUser),
+      user: sanitizeUser(matchedUser),
+      room,
+      matchedExisting: true
+    };
+  }
+
+  if (roomId && !room.isPublic && !code && !inviteToken) {
+    throw fail('Join this private room with its room code or invitation link first', 403, 'ROOM_FORBIDDEN');
+  }
+
+  const created = await createGuestSession({ name: cleanName, role: 'spectator' });
+  await AuctionRoom.updateOne({ _id: room._id }, { $addToSet: { members: created.user._id } });
+  await recordAudit({
+    room: room._id,
+    actor: created.user._id,
+    actorRole: 'member',
+    action: 'room.joined',
+    targetType: 'AuctionRoom',
+    targetId: room._id,
+    details: { via: inviteToken ? 'inviteLink' : code ? 'code' : 'direct', name: cleanName }
+  });
+
+  return {
+    token: created.token,
+    user: created.user,
+    room,
+    matchedExisting: false
+  };
 }
 
 export async function updateRoomRules(roomId, patch, actorId) {

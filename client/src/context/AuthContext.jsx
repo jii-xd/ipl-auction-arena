@@ -100,6 +100,11 @@ export function AuthProvider({ children }) {
     return data.user;
   };
 
+  const applyAuthenticatedSession = useCallback((token, nextUser, roomMeta = {}) => {
+    persistSession(token, nextUser, roomMeta);
+    return nextUser;
+  }, [persistSession]);
+
   const switchTabPlayer = useCallback(() => {
     switchToNewPlayerInThisTab();
     setUser(null);
@@ -117,6 +122,7 @@ export function AuthProvider({ children }) {
         login,
         register,
         ensureGuestSession,
+        applyAuthenticatedSession,
         rememberRoom: rememberRoomSession,
         switchTabPlayer,
         updateProfile,

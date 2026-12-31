@@ -7,7 +7,7 @@ import { api, getAuthToken, getErrorMessage } from '../services/api.js';
 import { CRORE, formatRupees } from '../utils/format.js';
 
 export function RoomsLobbyPage() {
-  const { user, ensureGuestSession, rememberRoom, switchTabPlayer, notify } = useAuth();
+  const { user, ensureGuestSession, applyAuthenticatedSession, rememberRoom, switchTabPlayer, notify } = useAuth();
   const navigate = useNavigate();
   const { code: paramCode } = useParams();
   const [searchParams] = useSearchParams();
@@ -100,6 +100,31 @@ export function RoomsLobbyPage() {
     })();
   }, [paramCode, searchParams, hasNamedSession, user?.name]);
 
+  const enterRoomWithNameFallback = async ({ name, code, inviteToken }) => {
+    if (getAuthToken() && user && !isPlaceholderGuestName(user.name)) {
+      await ensureGuestSession({ name, role: 'spectator' });
+      const { data } = await api.post('/rooms/join', {
+        code: code ? code.toUpperCase() : undefined,
+        inviteToken: inviteToken || undefined
+      });
+      rememberRoom(data._id, data.code);
+      return data;
+    }
+    const { data } = await api.post('/rooms/enter', {
+      name,
+      code: code ? code.toUpperCase() : undefined,
+      inviteToken: inviteToken || undefined
+    });
+    applyAuthenticatedSession(data.token, data.user, {
+      roomId: data.room._id,
+      roomCode: data.room.code
+    });
+    if (data.matchedExisting) {
+      notify(`Welcome back, ${data.user.name}! Restored your existing room session.`);
+    }
+    return data.room;
+  };
+
   const enterRoomByCode = async (e) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
@@ -110,10 +135,11 @@ export function RoomsLobbyPage() {
     }
     setBusy(true);
     try {
-      await ensureGuestSession({ name: cleanName, role: 'spectator' });
-      const { data } = await api.post('/rooms/join', { code: joinCode.trim().toUpperCase() });
-      rememberRoom(data._id, data.code);
-      navigate(`/room/${data._id}`);
+      const joinedRoom = await enterRoomWithNameFallback({
+        name: cleanName,
+        code: joinCode.trim().toUpperCase()
+      });
+      navigate(`/room/${joinedRoom._id}`);
     } catch (err) {
       notify(getErrorMessage(err, 'Room code not found'), 'error');
     } finally {
@@ -129,10 +155,11 @@ export function RoomsLobbyPage() {
     }
     setBusy(true);
     try {
-      await ensureGuestSession({ name: candidateName, role: 'spectator' });
-      await api.post('/rooms/join', { code: room.code });
-      rememberRoom(room._id, room.code);
-      navigate(`/room/${room._id}`);
+      const joinedRoom = await enterRoomWithNameFallback({
+        name: candidateName,
+        code: room.code
+      });
+      navigate(`/room/${joinedRoom._id}`);
     } catch (err) {
       notify(getErrorMessage(err, 'Could not enter room'), 'error');
     } finally {
@@ -151,15 +178,14 @@ export function RoomsLobbyPage() {
     setBusy(true);
     joiningInviteRef.current = true;
     try {
-      await ensureGuestSession({ name: clean, role: 'spectator' });
-      setPlayerName(clean);
-      const { data } = await api.post('/rooms/join', {
+      const joinedRoom = await enterRoomWithNameFallback({
+        name: clean,
         code: pendingJoinTarget.code,
         inviteToken: pendingJoinTarget.inviteToken
       });
-      rememberRoom(data._id, data.code);
+      setPlayerName(clean);
       setPendingJoinTarget(null);
-      navigate(`/room/${data._id}`);
+      navigate(`/room/${joinedRoom._id}`);
     } catch (err) {
       joiningInviteRef.current = false;
       notify(getErrorMessage(err, 'Could not join auction room'), 'error');
@@ -525,7 +551,7 @@ export function RoomsLobbyPage() {
               <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Player Identity</p>
               <h3 className="font-display text-2xl font-bold text-white mt-0.5">Enter Your Name to Join</h3>
               <p className="text-xs text-slate-400 mt-1">
-                Your name keeps your team and bids tied to you—even if you close the tab and rejoin later.
+                If you disconnected or refreshed, enter the same name you used before to restore your Organizer or Team seat.
               </p>
             </div>
 

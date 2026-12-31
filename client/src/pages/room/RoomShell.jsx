@@ -143,7 +143,7 @@ function RoomShellInner() {
             <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Player Identity</p>
             <h2 className="font-display text-2xl font-bold text-white mt-0.5">Enter Your Name to Join Auction</h2>
             <p className="text-xs text-slate-400 mt-1">
-              Your name keeps your franchise and bids linked to you if you close the tab and return later.
+              If you disconnected or cleared session data, enter your exact name from this room to restore your Organizer or Franchise seat.
             </p>
           </div>
           <label className="block space-y-1">

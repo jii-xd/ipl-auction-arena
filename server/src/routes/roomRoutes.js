@@ -33,6 +33,7 @@ import {
   claimFranchise,
   createFranchise,
   createRoom,
+  enterRoomByName,
   getRoomSnapshot,
   joinRoom,
   listPublicRooms,
@@ -111,6 +112,25 @@ export function createRoomRouter(emitter) {
       }
       const room = await joinRoom({ ...input, userId: req.user._id });
       res.json(room);
+    })
+  );
+
+  router.post(
+    '/enter',
+    asyncRoute(async (req, res) => {
+      const input = z
+        .object({
+          name: z.string().trim().min(2).max(80),
+          code: z.string().trim().min(4).max(12).optional(),
+          inviteToken: z.string().trim().min(6).max(64).optional(),
+          roomId: z.string().optional()
+        })
+        .parse(req.body || {});
+      if (!input.code && !input.inviteToken && !input.roomId) {
+        throw fail('Provide a room code, invitation token, or room ID', 400);
+      }
+      const result = await enterRoomByName(input);
+      res.json(result);
     })
   );
 
