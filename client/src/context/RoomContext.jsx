@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { io } from 'socket.io-client';
 import { api, getAuthToken, getErrorMessage, SOCKET_URL } from '../services/api.js';
 import { rememberRoomSession } from '../services/session.js';
+import { playBidSfx, playSoldSfx, playUnsoldSfx } from '../utils/sfx.js';
 import { isPlaceholderGuestName, useAuth } from './AuthContext.jsx';
 
 const RoomContext = createContext(null);
@@ -317,6 +318,11 @@ export function RoomProvider({ roomId, children }) {
 
     socket.on('auction:bid', (payload) => {
       applyBidDelta(payload);
+      if (payload?.bid?._id) {
+        playBidSfx(`bid:${payload.bid._id}`);
+      } else {
+        playBidSfx();
+      }
     });
 
     socket.on('auction:state', (payload) => {
@@ -355,9 +361,12 @@ export function RoomProvider({ roomId, children }) {
     socket.on('auction:settled', (result) => {
       applySettledDelta(result);
       setLastAnnouncement({ ...result, id: Date.now() });
+      const settleKey = result?.poolEntryId ? `settle:${result.poolEntryId}:${result.outcome}:${result.price}` : null;
       if (result?.outcome === 'sold') {
+        playSoldSfx(settleKey);
         notify(`${result.player?.name} SOLD to ${result.franchise?.shortName || result.franchise?.name}`, 'gold');
       } else if (result?.outcome === 'unsold') {
+        playUnsoldSfx(settleKey);
         notify(`${result.player?.name} marked UNSOLD`, 'error');
       }
       if (announcementTimerRef.current) clearTimeout(announcementTimerRef.current);

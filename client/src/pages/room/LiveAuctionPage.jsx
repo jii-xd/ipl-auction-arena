@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Activity, Clock3, FlagOff, Gavel, Pause, Play, Radio, RotateCcw, Users, Zap } from 'lucide-react';
+import { Activity, Clock3, FlagOff, Gavel, Pause, Play, Radio, RotateCcw, Users, Volume2, VolumeX, Zap } from 'lucide-react';
 import { StatusBadge } from '../../components/Brand.jsx';
 import { PlayerProfileModal } from '../../components/PlayerProfileModal.jsx';
 import { TeamLogo } from '../../components/TeamLogo.jsx';
@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import { useRoom } from '../../context/RoomContext.jsx';
 import { api, getErrorMessage } from '../../services/api.js';
 import { formatRupees, formatTime, generateRequestId, initials, nextIncrement, nextNormalBid, titleCase } from '../../utils/format.js';
+import { isSfxMuted, playBidSfx, setSfxMuted, unlockSfx } from '../../utils/sfx.js';
 
 export function LiveAuctionPage() {
   const { id } = useParams();
@@ -37,6 +38,20 @@ export function LiveAuctionPage() {
   const [activity, setActivity] = useState([]);
   const [profileModalPlayer, setProfileModalPlayer] = useState(null);
   const [secondsLeft, setSecondsLeft] = useState(null);
+  const [muted, setMuted] = useState(() => isSfxMuted());
+
+  useEffect(() => {
+    const handleUnlock = () => unlockSfx();
+    window.addEventListener('pointerdown', handleUnlock, { once: true });
+    return () => window.removeEventListener('pointerdown', handleUnlock);
+  }, []);
+
+  const toggleMute = () => {
+    const next = !muted;
+    setSfxMuted(next);
+    setMuted(next);
+    if (!next) unlockSfx();
+  };
 
   const activeEntry = room?.auction?.activeEntry || null;
   const isAutoMode = room?.rules?.auctioneerMode === 'auto';
@@ -112,17 +127,29 @@ export function LiveAuctionPage() {
 
   const canMyTeamRTM = Boolean(myFranchise && rtmEligibleTeam && String(myFranchise._id) === String(rtmEligibleTeam._id));
 
+  const soldAnnouncementFranchise = useMemo(() => {
+    if (lastAnnouncement?.outcome !== 'sold' || !lastAnnouncement.franchise) return null;
+    return (
+      franchises.find(
+        (f) => String(f._id) === String(lastAnnouncement.franchise?._id || lastAnnouncement.franchise)
+      ) || lastAnnouncement.franchise
+    );
+  }, [lastAnnouncement, franchises]);
+
   const placeBid = async (amount, isQuick = false) => {
     if (!activeEntry) return;
+    unlockSfx();
+    const requestId = generateRequestId();
     setBusy(true);
     try {
-      await submitBid({
+      const res = await submitBid({
         playerId: activeEntry.playerId,
         poolEntryId: activeEntry._id,
         amount,
         quick: isQuick,
-        requestId: generateRequestId()
+        requestId
       });
+      playBidSfx(res?.bid?._id ? `bid:${res.bid._id}` : null);
     } catch (err) {
       notify(getErrorMessage(err, 'Bid rejected'), 'error');
     } finally {
@@ -202,6 +229,15 @@ export function LiveAuctionPage() {
               <span>{players.filter((p) => p.status === 'sold').length} Sold</span>
               <span>·</span>
               <span>{upcomingPlayers.length} Remaining</span>
+              <button
+                type="button"
+                onClick={toggleMute}
+                title={muted ? 'Unmute auction sound effects' : 'Mute auction sound effects'}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-emerald-400 hover:text-white inline-flex items-center gap-1"
+              >
+                {muted ? <VolumeX size={13} className="text-slate-400" /> : <Volume2 size={13} className="text-emerald-400" />}
+                <span>{muted ? 'Muted' : 'SFX'}</span>
+              </button>
               {isOrganizer && room?.status === 'main' && !room?.recallRoundUsed && (
                 <Link
                   to={`/room/${id}/unsold`}
@@ -418,7 +454,10 @@ export function LiveAuctionPage() {
                     : 'border-red-500/60 bg-red-500/10 text-red-100'
                 }`}
               >
-                <div className="flex justify-center">
+                <div className="flex items-center justify-center gap-4">
+                  {lastAnnouncement.outcome === 'sold' && soldAnnouncementFranchise && (
+                    <TeamLogo franchise={soldAnnouncementFranchise} size="xl" className="shadow-lg" />
+                  )}
                   <span
                     className={`rounded-xl px-5 py-1.5 font-display text-3xl font-extrabold uppercase tracking-wider shadow ${
                       lastAnnouncement.outcome === 'sold' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'
@@ -437,10 +476,10 @@ export function LiveAuctionPage() {
 
                 {lastAnnouncement.outcome === 'sold' ? (
                   <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-xl border border-amber-400/40 bg-slate-950/70 px-5 py-3">
-                    {lastAnnouncement.franchise && <TeamLogo franchise={lastAnnouncement.franchise} size="md" />}
+                    {soldAnnouncementFranchise && <TeamLogo franchise={soldAnnouncementFranchise} size="md" />}
                     <div className="text-left">
                       <div className="text-xs text-slate-400">Acquired By</div>
-                      <div className="text-sm font-bold text-white">{lastAnnouncement.franchise?.name}</div>
+                      <div className="text-sm font-bold text-white">{soldAnnouncementFranchise?.name}</div>
                     </div>
                     <div className="h-7 w-px bg-slate-800 hidden sm:block" />
                     <div className="text-left">

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CRORE, LAKH, formatRupees, generateRequestId, nextIncrement, nextNormalBid } from './format.js';
+import { playBidSfx, playSoldSfx, playUnsoldSfx } from './sfx.js';
 
 test('client currency helpers match server increment boundaries', () => {
   assert.equal(nextIncrement(30 * LAKH), 5 * LAKH);
@@ -19,4 +20,12 @@ test('generateRequestId returns unique IDs even without crypto.randomUUID', () =
   const id2 = generateRequestId();
   assert.ok(typeof id1 === 'string' && id1.length >= 12);
   assert.notEqual(id1, id2);
+});
+
+test('sfx helpers are safe no-ops in non-browser runtimes without throwing', () => {
+  assert.doesNotThrow(() => {
+    playBidSfx('b1');
+    playSoldSfx('s1');
+    playUnsoldSfx('u1');
+  });
 });
