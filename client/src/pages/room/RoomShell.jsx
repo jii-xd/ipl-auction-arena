@@ -33,13 +33,27 @@ function RoomShellInner() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, notify } = useAuth();
-  const { room, franchises, trades, myFranchise, isOrganizer, connected, error, auctionRedirectEvent, refresh } = useRoom();
+  const {
+    room,
+    franchises,
+    trades,
+    myFranchise,
+    isOrganizer,
+    connected,
+    error,
+    needsIdentity,
+    completeIdentityJoin,
+    auctionRedirectEvent,
+    refresh
+  } = useRoom();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [teamPickerOpen, setTeamPickerOpen] = useState(false);
   const [dismissedPicker, setDismissedPicker] = useState(false);
   const [busySeat, setBusySeat] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [busyTradeId, setBusyTradeId] = useState('');
+  const [joinNameInput, setJoinNameInput] = useState('');
+  const [joiningName, setJoiningName] = useState(false);
   const prevTradeCountRef = useRef(0);
   const lastHandledRedirectRef = useRef(0);
 
@@ -82,6 +96,60 @@ function RoomShellInner() {
   // Prompt participants (and host in automated mode) to pick 1 of the available teams on room entry
   const shouldShowTeamPicker =
     canPickTeam && !myFranchise && franchises.some((f) => !f.owner) && (teamPickerOpen || !dismissedPicker);
+
+  if (needsIdentity) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#090e1a] p-4">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setJoiningName(true);
+            try {
+              await completeIdentityJoin(joinNameInput);
+            } catch (err) {
+              notify(getErrorMessage(err, 'Could not join room'), 'error');
+            } finally {
+              setJoiningName(false);
+            }
+          }}
+          className="w-full max-w-md rounded-2xl border border-emerald-500/40 bg-[#0f172a] p-6 space-y-4 shadow-2xl"
+        >
+          <div>
+            <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Player Identity</p>
+            <h2 className="font-display text-2xl font-bold text-white mt-0.5">Enter Your Name to Join Auction</h2>
+            <p className="text-xs text-slate-400 mt-1">
+              Your name keeps your franchise and bids linked to you if you close the tab and return later.
+            </p>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-xs text-slate-300">Your Name <span className="text-emerald-400">*</span></span>
+            <input
+              autoFocus
+              required
+              minLength={2}
+              maxLength={60}
+              value={joinNameInput}
+              onChange={(e) => setJoinNameInput(e.target.value)}
+              placeholder="e.g. Virat / MS"
+              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-400"
+            />
+          </label>
+          <div className="flex items-center justify-between pt-1">
+            <Link to="/" className="text-xs text-slate-400 hover:text-white">
+              ← Back to Lobby
+            </Link>
+            <button
+              type="submit"
+              disabled={joiningName}
+              className="rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+            >
+              {joiningName ? 'Entering…' : 'Enter Room'}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   if (error) {
     return (

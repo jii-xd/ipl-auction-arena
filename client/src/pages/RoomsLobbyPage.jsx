@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Database, Gavel, Lock, Plus, Radio, Settings, Users } from 'lucide-react';
 import { Brand, StatusBadge } from '../components/Brand.jsx';
-import { useAuth } from '../context/AuthContext.jsx';
+import { isPlaceholderGuestName, useAuth } from '../context/AuthContext.jsx';
 import { api, getAuthToken, getErrorMessage } from '../services/api.js';
 import { CRORE, formatRupees } from '../utils/format.js';
 
@@ -16,8 +16,18 @@ export function RoomsLobbyPage() {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [joinCode, setJoinCode] = useState(paramCode || 'ARENA25');
-  const [playerName, setPlayerName] = useState(user?.name || '');
+  const [playerName, setPlayerName] = useState(() => (isPlaceholderGuestName(user?.name) ? '' : user?.name || ''));
   const [busy, setBusy] = useState(false);
+  const [pendingJoinTarget, setPendingJoinTarget] = useState(null);
+  const [promptName, setPromptName] = useState('');
+  const joiningInviteRef = useRef(false);
+
+  useEffect(() => {
+    if (user?.name && !isPlaceholderGuestName(user.name)) {
+      setPlayerName((prev) => prev || user.name);
+      setNewRoom((prev) => (prev.hostName ? prev : { ...prev, hostName: user.name }));
+    }
+  }, [user?.name]);
 
   const [newRoom, setNewRoom] = useState({
     hostName: user?.name || '',
@@ -55,15 +65,29 @@ export function RoomsLobbyPage() {
     loadRooms();
   }, [user?._id]);
 
+  const hasNamedSession = Boolean(getAuthToken() && user && !isPlaceholderGuestName(user.name));
+
   // Auto-handle direct invite links (/join/:code?invite=... or /?code=...) without login
+  // If the user already has a persisted named session, rejoin immediately as the exact same person;
+  // otherwise ask for their name first instead of assigning a random Player-XXXX name.
   useEffect(() => {
     const inviteToken = searchParams.get('invite');
     const queryCode = searchParams.get('code');
     const effectiveCode = paramCode || queryCode;
     if (!effectiveCode && !inviteToken) return;
+    if (joiningInviteRef.current) return;
+
+    if (!hasNamedSession) {
+      setPendingJoinTarget({
+        code: effectiveCode ? effectiveCode.toUpperCase() : undefined,
+        inviteToken: inviteToken || undefined
+      });
+      return;
+    }
+
     (async () => {
       try {
-        await ensureGuestSession({ name: playerName, role: 'spectator' });
+        await ensureGuestSession({ name: user.name, role: 'spectator' });
         const { data } = await api.post('/rooms/join', {
           code: effectiveCode ? effectiveCode.toUpperCase() : undefined,
           inviteToken: inviteToken || undefined
@@ -73,14 +97,19 @@ export function RoomsLobbyPage() {
         notify(getErrorMessage(err, 'Invalid room code or invitation link'), 'error');
       }
     })();
-  }, [paramCode, searchParams]);
+  }, [paramCode, searchParams, hasNamedSession, user?.name]);
 
   const enterRoomByCode = async (e) => {
     e.preventDefault();
     if (!joinCode.trim()) return;
+    const cleanName = playerName.trim();
+    if (!cleanName || cleanName.length < 2) {
+      notify('Please enter your name (at least 2 characters)', 'error');
+      return;
+    }
     setBusy(true);
     try {
-      await ensureGuestSession({ name: playerName, role: 'spectator' });
+      await ensureGuestSession({ name: cleanName, role: 'spectator' });
       const { data } = await api.post('/rooms/join', { code: joinCode.trim().toUpperCase() });
       navigate(`/room/${data._id}`);
     } catch (err) {
@@ -91,9 +120,14 @@ export function RoomsLobbyPage() {
   };
 
   const enterPublicRoom = async (room) => {
+    const candidateName = playerName.trim() || (!isPlaceholderGuestName(user?.name) ? user?.name : '');
+    if (!candidateName || candidateName.length < 2) {
+      setPendingJoinTarget({ code: room.code, roomName: room.name });
+      return;
+    }
     setBusy(true);
     try {
-      await ensureGuestSession({ name: playerName, role: 'spectator' });
+      await ensureGuestSession({ name: candidateName, role: 'spectator' });
       await api.post('/rooms/join', { code: room.code });
       navigate(`/room/${room._id}`);
     } catch (err) {
@@ -103,12 +137,44 @@ export function RoomsLobbyPage() {
     }
   };
 
+  const submitPendingNameJoin = async (e) => {
+    e.preventDefault();
+    if (!pendingJoinTarget) return;
+    const clean = promptName.trim();
+    if (clean.length < 2) {
+      notify('Please enter your name (at least 2 characters)', 'error');
+      return;
+    }
+    setBusy(true);
+    joiningInviteRef.current = true;
+    try {
+      await ensureGuestSession({ name: clean, role: 'spectator' });
+      setPlayerName(clean);
+      const { data } = await api.post('/rooms/join', {
+        code: pendingJoinTarget.code,
+        inviteToken: pendingJoinTarget.inviteToken
+      });
+      setPendingJoinTarget(null);
+      navigate(`/room/${data._id}`);
+    } catch (err) {
+      joiningInviteRef.current = false;
+      notify(getErrorMessage(err, 'Could not join auction room'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCreate = async (e) => {
     e.preventDefault();
+    const cleanHost = (newRoom.hostName || playerName || '').trim();
+    if (cleanHost.length < 2) {
+      notify('Please enter your host name (at least 2 characters)', 'error');
+      return;
+    }
     setBusy(true);
     try {
       await ensureGuestSession({
-        name: newRoom.hostName || playerName || 'Host Organizer',
+        name: cleanHost,
         role: 'organizer'
       });
       const { data } = await api.post('/rooms', {
@@ -244,11 +310,13 @@ export function RoomsLobbyPage() {
             </div>
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="block space-y-1">
-                <span className="text-xs text-slate-300">Your Nickname (optional)</span>
+                <span className="text-xs text-slate-300">Your Name <span className="text-emerald-400">*</span></span>
                 <input
+                  required
+                  minLength={2}
                   value={playerName}
                   onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder="e.g. Virat / Player 1"
+                  placeholder="Enter your name (e.g. Virat)"
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-400"
                 />
               </label>
@@ -383,11 +451,13 @@ export function RoomsLobbyPage() {
                 />
               </label>
               <label className="block space-y-1">
-                <span className="text-xs text-slate-300">Your Host Name</span>
+                <span className="text-xs text-slate-300">Your Host Name <span className="text-emerald-400">*</span></span>
                 <input
+                  required
+                  minLength={2}
                   value={newRoom.hostName}
                   onChange={(e) => setNewRoom({ ...newRoom, hostName: e.target.value })}
-                  placeholder="Auctioneer"
+                  placeholder="Enter your name"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
                 />
               </label>
@@ -430,6 +500,54 @@ export function RoomsLobbyPage() {
               </button>
               <button type="submit" disabled={busy} className="rounded-lg bg-emerald-400 px-5 py-2 text-xs font-bold text-slate-950">
                 {busy ? 'Creating…' : 'Create & Enter Room'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {pendingJoinTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm">
+          <form
+            onSubmit={submitPendingNameJoin}
+            className="w-full max-w-md rounded-2xl border border-emerald-500/40 bg-[#0f172a] p-6 space-y-4 shadow-2xl"
+          >
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-400">Player Identity</p>
+              <h3 className="font-display text-2xl font-bold text-white mt-0.5">Enter Your Name to Join</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Your name keeps your team and bids tied to you—even if you close the tab and rejoin later.
+              </p>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs text-slate-300">Your Name <span className="text-emerald-400">*</span></span>
+              <input
+                autoFocus
+                required
+                minLength={2}
+                maxLength={60}
+                value={promptName}
+                onChange={(e) => setPromptName(e.target.value)}
+                placeholder="e.g. Rohit / Rahul"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white outline-none focus:border-emerald-400"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingJoinTarget(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-emerald-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+              >
+                {busy ? 'Joining…' : 'Join Auction Room'}
               </button>
             </div>
           </form>

@@ -5,10 +5,14 @@ const AuthContext = createContext(null);
 
 export const useAuth = () => useContext(AuthContext);
 
+export function isPlaceholderGuestName(name) {
+  return !name || /^Player-[0-9A-F]{4}$/i.test(String(name).trim());
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(() => {
     try {
-      const raw = sessionStorage.getItem('arena-user');
+      const raw = localStorage.getItem('arena-user');
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -26,15 +30,15 @@ export function AuthProvider({ children }) {
   }, []);
 
   const persistSession = useCallback((token, nextUser) => {
-    sessionStorage.setItem('arena-token', token);
-    sessionStorage.setItem('arena-user', JSON.stringify(nextUser));
+    localStorage.setItem('arena-token', token);
+    localStorage.setItem('arena-user', JSON.stringify(nextUser));
     setUser(nextUser);
   }, []);
 
   useEffect(() => {
-    // Clear any legacy shared localStorage credentials so every tab stays isolated
-    localStorage.removeItem('arena-token');
-    localStorage.removeItem('arena-user');
+    // Migrate away from legacy tab-only sessionStorage if present
+    sessionStorage.removeItem('arena-token');
+    sessionStorage.removeItem('arena-user');
 
     const token = getAuthToken();
     if (!token) return;
@@ -42,24 +46,27 @@ export function AuthProvider({ children }) {
       .get('/auth/me')
       .then(({ data }) => {
         setUser(data.user);
-        sessionStorage.setItem('arena-user', JSON.stringify(data.user));
+        localStorage.setItem('arena-user', JSON.stringify(data.user));
       })
-      .catch(() => {
-        sessionStorage.removeItem('arena-token');
-        sessionStorage.removeItem('arena-user');
-        setUser(null);
+      .catch((err) => {
+        if (err?.response?.status === 401) {
+          localStorage.removeItem('arena-token');
+          localStorage.removeItem('arena-user');
+          setUser(null);
+        }
       });
   }, []);
 
   const ensureGuestSession = useCallback(
     async ({ name = '', role = 'spectator', forceNew = false } = {}) => {
+      const cleanName = (name || '').trim();
       const existingToken = getAuthToken();
       if (existingToken && !forceNew && user) {
         if (role === 'organizer' && user.role !== 'organizer') {
           // Create an organizer session when hosting a room
         } else {
-          if (name.trim() && name.trim() !== user.name) {
-            const { data } = await api.patch('/auth/me', { name: name.trim() });
+          if (cleanName && cleanName !== user.name) {
+            const { data } = await api.patch('/auth/me', { name: cleanName });
             persistSession(existingToken, data.user);
             return data.user;
           }
@@ -67,7 +74,11 @@ export function AuthProvider({ children }) {
         }
       }
 
-      const { data } = await api.post('/auth/guest', { name, role });
+      if (!cleanName) {
+        throw new Error('Please enter your name before joining');
+      }
+
+      const { data } = await api.post('/auth/guest', { name: cleanName, role });
       persistSession(data.token, data.user);
       return data.user;
     },
@@ -88,16 +99,16 @@ export function AuthProvider({ children }) {
 
   const updateProfile = async (patch) => {
     const { data } = await api.patch('/auth/me', patch);
-    sessionStorage.setItem('arena-user', JSON.stringify(data.user));
+    localStorage.setItem('arena-user', JSON.stringify(data.user));
     setUser(data.user);
     return data.user;
   };
 
   const logout = () => {
-    sessionStorage.removeItem('arena-token');
-    sessionStorage.removeItem('arena-user');
     localStorage.removeItem('arena-token');
     localStorage.removeItem('arena-user');
+    sessionStorage.removeItem('arena-token');
+    sessionStorage.removeItem('arena-user');
     setUser(null);
   };
 

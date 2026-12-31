@@ -4,7 +4,7 @@ export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/ap
 export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:4000';
 
 export function getAuthToken() {
-  return sessionStorage.getItem('arena-token') || '';
+  return localStorage.getItem('arena-token') || '';
 }
 
 export const api = axios.create({

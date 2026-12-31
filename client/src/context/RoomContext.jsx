@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { api, getAuthToken, getErrorMessage, SOCKET_URL } from '../services/api.js';
-import { useAuth } from './AuthContext.jsx';
+import { isPlaceholderGuestName, useAuth } from './AuthContext.jsx';
 
 const RoomContext = createContext(null);
 
@@ -15,19 +15,29 @@ export function RoomProvider({ roomId, children }) {
   const [lastAnnouncement, setLastAnnouncement] = useState(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [auctionRedirectEvent, setAuctionRedirectEvent] = useState(0);
-  const [ready, setReady] = useState(() => Boolean(getAuthToken()));
+  const [ready, setReady] = useState(() => Boolean(getAuthToken() && !isPlaceholderGuestName(user?.name)));
   const socketRef = useRef(null);
   const lastPhaseRef = useRef(null);
 
   useEffect(() => {
-    if (getAuthToken()) {
+    if (getAuthToken() && user && !isPlaceholderGuestName(user.name)) {
       setReady(true);
-      return;
+    } else {
+      setReady(false);
     }
-    ensureGuestSession({ role: 'spectator' })
-      .then(() => setReady(true))
-      .catch((err) => setError(getErrorMessage(err, 'Could not initialize guest session')));
-  }, [ensureGuestSession]);
+  }, [user]);
+
+  const completeIdentityJoin = useCallback(
+    async (name) => {
+      const clean = (name || '').trim();
+      if (clean.length < 2) {
+        throw new Error('Please enter your name (at least 2 characters)');
+      }
+      await ensureGuestSession({ name: clean, role: 'spectator' });
+      setReady(true);
+    },
+    [ensureGuestSession]
+  );
 
   const applySnapshot = useCallback((nextSnap) => {
     if (nextSnap?.serverNow) {
@@ -232,6 +242,8 @@ export function RoomProvider({ roomId, children }) {
         lastAnnouncement,
         serverOffsetMs,
         auctionRedirectEvent,
+        needsIdentity: !ready,
+        completeIdentityJoin,
         applyBidDelta,
         applyAuctionStateDelta,
         refresh
