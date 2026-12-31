@@ -7,16 +7,16 @@ import { parseCSV } from '../utils/csvXlsx.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const STANDARD_IPL_TEAMS = [
-  ['Chennai Super Kings', 'CSK', '#eab308', 'crest:csk'],
-  ['Mumbai Indians', 'MI', '#3b82f6', 'crest:mi'],
-  ['Royal Challengers Bengaluru', 'RCB', '#ef4444', 'crest:rcb'],
-  ['Kolkata Knight Riders', 'KKR', '#a855f7', 'crest:kkr'],
-  ['Sunrisers Hyderabad', 'SRH', '#f97316', 'crest:srh'],
-  ['Rajasthan Royals', 'RR', '#ec4899', 'crest:rr'],
-  ['Delhi Capitals', 'DC', '#06b6d4', 'crest:dc'],
-  ['Punjab Kings', 'PBKS', '#f43f5e', 'crest:pbks'],
-  ['Gujarat Titans', 'GT', '#38bdf8', 'crest:gt'],
-  ['Lucknow Super Giants', 'LSG', '#22c55e', 'crest:lsg']
+  ['Chennai Super Kings', 'CSK', '#eab308', '/logos/CSK.png'],
+  ['Mumbai Indians', 'MI', '#3b82f6', '/logos/MI.png'],
+  ['Royal Challengers Bengaluru', 'RCB', '#ef4444', '/logos/RCB.png'],
+  ['Kolkata Knight Riders', 'KKR', '#a855f7', '/logos/KKR.png'],
+  ['Sunrisers Hyderabad', 'SRH', '#f97316', '/logos/SRH.png'],
+  ['Rajasthan Royals', 'RR', '#ec4899', '/logos/RR.png'],
+  ['Delhi Capitals', 'DC', '#06b6d4', '/logos/DC.png'],
+  ['Punjab Kings', 'PBKS', '#f43f5e', '/logos/PBKS.png'],
+  ['Gujarat Titans', 'GT', '#38bdf8', '/logos/GT.png'],
+  ['Lucknow Super Giants', 'LSG', '#22c55e', '/logos/LSG.png']
 ];
 
 function mapRole(rawRole, auctionSet = '') {
