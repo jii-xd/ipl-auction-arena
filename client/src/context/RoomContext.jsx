@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { api, getAuthToken, getErrorMessage, SOCKET_URL } from '../services/api.js';
+import { rememberRoomSession } from '../services/session.js';
 import { isPlaceholderGuestName, useAuth } from './AuthContext.jsx';
 
 const RoomContext = createContext(null);
@@ -56,6 +57,9 @@ export function RoomProvider({ roomId, children }) {
     }
     if (nextStatus) {
       lastPhaseRef.current = nextStatus;
+    }
+    if (nextSnap?.room?._id) {
+      rememberRoomSession(nextSnap.room._id, nextSnap.room.code);
     }
     setSnapshot(nextSnap);
     setError('');

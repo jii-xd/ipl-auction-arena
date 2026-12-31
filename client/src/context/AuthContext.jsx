@@ -1,5 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { api, getAuthToken } from '../services/api.js';
+import {
+  clearAllSessions,
+  clearUnauthorizedSession,
+  getActiveUser,
+  rememberRoomSession,
+  saveActiveSession,
+  switchToNewPlayerInThisTab
+} from '../services/session.js';
 
 const AuthContext = createContext(null);
 
@@ -10,14 +18,7 @@ export function isPlaceholderGuestName(name) {
 }
 
 export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    try {
-      const raw = localStorage.getItem('arena-user');
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [user, setUser] = useState(() => getActiveUser());
   const [toasts, setToasts] = useState([]);
 
   const notify = useCallback((message, tone = 'info') => {
@@ -29,29 +30,23 @@ export function AuthProvider({ children }) {
     }, 4500);
   }, []);
 
-  const persistSession = useCallback((token, nextUser) => {
-    localStorage.setItem('arena-token', token);
-    localStorage.setItem('arena-user', JSON.stringify(nextUser));
+  const persistSession = useCallback((token, nextUser, roomMeta = {}) => {
+    saveActiveSession(token, nextUser, roomMeta);
     setUser(nextUser);
   }, []);
 
   useEffect(() => {
-    // Migrate away from legacy tab-only sessionStorage if present
-    sessionStorage.removeItem('arena-token');
-    sessionStorage.removeItem('arena-user');
-
     const token = getAuthToken();
     if (!token) return;
     api
       .get('/auth/me')
       .then(({ data }) => {
+        saveActiveSession(token, data.user);
         setUser(data.user);
-        localStorage.setItem('arena-user', JSON.stringify(data.user));
       })
       .catch((err) => {
         if (err?.response?.status === 401) {
-          localStorage.removeItem('arena-token');
-          localStorage.removeItem('arena-user');
+          clearUnauthorizedSession({ rejectedToken: token });
           setUser(null);
         }
       });
@@ -99,21 +94,36 @@ export function AuthProvider({ children }) {
 
   const updateProfile = async (patch) => {
     const { data } = await api.patch('/auth/me', patch);
-    localStorage.setItem('arena-user', JSON.stringify(data.user));
+    const token = getAuthToken();
+    if (token) saveActiveSession(token, data.user);
     setUser(data.user);
     return data.user;
   };
 
-  const logout = () => {
-    localStorage.removeItem('arena-token');
-    localStorage.removeItem('arena-user');
-    sessionStorage.removeItem('arena-token');
-    sessionStorage.removeItem('arena-user');
+  const switchTabPlayer = useCallback(() => {
+    switchToNewPlayerInThisTab();
     setUser(null);
-  };
+  }, []);
+
+  const logout = useCallback(() => {
+    clearAllSessions();
+    setUser(null);
+  }, []);
 
   return (
-    <AuthContext.Provider value={{ user, login, register, ensureGuestSession, updateProfile, logout, notify }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        login,
+        register,
+        ensureGuestSession,
+        rememberRoom: rememberRoomSession,
+        switchTabPlayer,
+        updateProfile,
+        logout,
+        notify
+      }}
+    >
       {children}
       <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
         {toasts.map((t) => {

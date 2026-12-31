@@ -1042,3 +1042,75 @@ test('real-time Socket.IO bidding broadcasts deltas directly, calibrates server 
   s1.disconnect();
   s2.disconnect();
 });
+
+test('organizer and player reconnecting/refreshing via token and Socket.IO retain exact role, room organizer status, and claimed franchise', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'RejoinHost', role: 'organizer' } });
+  const orgToken = orgRes.data.token;
+  const orgUser = orgRes.data.user;
+
+  const pRes = await req('/auth/guest', { method: 'POST', body: { name: 'RejoinPlayer' } });
+  const pToken = pRes.data.token;
+  const pUser = pRes.data.user;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'Refresh Persist Room',
+      isPublic: true,
+      seedStandardTeams: true,
+      seedSamplePlayers: true,
+      rules: { auctioneerMode: 'auto' }
+    }
+  });
+  assert.equal(roomRes.status, 201);
+  const room = roomRes.data;
+
+  // Organizer claims CSK in auto mode; Player joins and claims MI
+  await req('/rooms/join', { method: 'POST', token: pToken, body: { code: room.code } });
+  const initSnap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  const csk = initSnap.franchises.find((f) => f.shortName === 'CSK');
+  const mi = initSnap.franchises.find((f) => f.shortName === 'MI');
+  assert.equal((await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: orgToken })).status, 200);
+  assert.equal((await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, { method: 'POST', token: pToken })).status, 200);
+
+  // Start Main Auction
+  assert.equal((await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken })).status, 200);
+
+  // Simulate Organizer & Player refreshing the page (/auth/me + GET /rooms/:id + fresh Socket.IO room:join)
+  const [orgMe, pMe, orgRefreshSnap, pRefreshSnap] = await Promise.all([
+    req('/auth/me', { token: orgToken }),
+    req('/auth/me', { token: pToken }),
+    req(`/rooms/${room._id}`, { token: orgToken }),
+    req(`/rooms/${room._id}`, { token: pToken })
+  ]);
+
+  assert.equal(orgMe.status, 200);
+  assert.equal(orgMe.data.user.role, 'organizer');
+  assert.equal(String(orgMe.data.user._id), String(orgUser._id));
+  assert.equal(String(orgRefreshSnap.data.room.organizer._id), String(orgUser._id));
+  assert.equal(String(orgRefreshSnap.data.currentUserFranchise), String(csk._id));
+
+  assert.equal(pMe.status, 200);
+  assert.equal(String(pMe.data.user._id), String(pUser._id));
+  assert.equal(String(pRefreshSnap.data.currentUserFranchise), String(mi._id));
+
+  // Verify fresh Socket.IO reconnect restores exact personalized currentUserFranchise too
+  const sOrg = ioClient(socketBaseUrl, { auth: { token: orgToken }, transports: ['websocket'] });
+  const sPlayer = ioClient(socketBaseUrl, { auth: { token: pToken }, transports: ['websocket'] });
+  const [sockOrgSnap, sockPSnap] = await Promise.all([
+    new Promise((resolve) => {
+      sOrg.on('state', resolve);
+      sOrg.on('connect', () => sOrg.emit('room:join', { roomId: room._id }));
+    }),
+    new Promise((resolve) => {
+      sPlayer.on('state', resolve);
+      sPlayer.on('connect', () => sPlayer.emit('room:join', { roomId: room._id }));
+    })
+  ]);
+  assert.equal(String(sockOrgSnap.currentUserFranchise), String(csk._id));
+  assert.equal(String(sockPSnap.currentUserFranchise), String(mi._id));
+
+  sOrg.disconnect();
+  sPlayer.disconnect();
+});

@@ -665,7 +665,7 @@ export async function getSharedRoomSnapshot(roomId) {
 
 export function personalizeSnapshot(sharedSnap, userId) {
   const currentUserFranchise =
-    sharedSnap.franchises.find((f) => f.owner && String(f.owner._id) === String(userId))?._id || null;
+    sharedSnap.franchises.find((f) => f.owner && String(f.owner._id || f.owner) === String(userId))?._id || null;
   return {
     ...sharedSnap,
     currentUserFranchise

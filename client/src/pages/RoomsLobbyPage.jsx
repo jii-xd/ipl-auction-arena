@@ -7,7 +7,7 @@ import { api, getAuthToken, getErrorMessage } from '../services/api.js';
 import { CRORE, formatRupees } from '../utils/format.js';
 
 export function RoomsLobbyPage() {
-  const { user, ensureGuestSession, logout, notify } = useAuth();
+  const { user, ensureGuestSession, rememberRoom, switchTabPlayer, notify } = useAuth();
   const navigate = useNavigate();
   const { code: paramCode } = useParams();
   const [searchParams] = useSearchParams();
@@ -92,6 +92,7 @@ export function RoomsLobbyPage() {
           code: effectiveCode ? effectiveCode.toUpperCase() : undefined,
           inviteToken: inviteToken || undefined
         });
+        rememberRoom(data._id, data.code);
         navigate(`/room/${data._id}`);
       } catch (err) {
         notify(getErrorMessage(err, 'Invalid room code or invitation link'), 'error');
@@ -111,6 +112,7 @@ export function RoomsLobbyPage() {
     try {
       await ensureGuestSession({ name: cleanName, role: 'spectator' });
       const { data } = await api.post('/rooms/join', { code: joinCode.trim().toUpperCase() });
+      rememberRoom(data._id, data.code);
       navigate(`/room/${data._id}`);
     } catch (err) {
       notify(getErrorMessage(err, 'Room code not found'), 'error');
@@ -129,6 +131,7 @@ export function RoomsLobbyPage() {
     try {
       await ensureGuestSession({ name: candidateName, role: 'spectator' });
       await api.post('/rooms/join', { code: room.code });
+      rememberRoom(room._id, room.code);
       navigate(`/room/${room._id}`);
     } catch (err) {
       notify(getErrorMessage(err, 'Could not enter room'), 'error');
@@ -154,6 +157,7 @@ export function RoomsLobbyPage() {
         code: pendingJoinTarget.code,
         inviteToken: pendingJoinTarget.inviteToken
       });
+      rememberRoom(data._id, data.code);
       setPendingJoinTarget(null);
       navigate(`/room/${data._id}`);
     } catch (err) {
@@ -192,6 +196,7 @@ export function RoomsLobbyPage() {
           timerSeconds: Number(newRoom.timerSeconds)
         }
       });
+      rememberRoom(data._id, data.code);
       notify(`Hosted "${data.name}" (Code: ${data.code})`);
       navigate(`/room/${data._id}`);
     } catch (err) {
@@ -224,10 +229,14 @@ export function RoomsLobbyPage() {
               </Link>
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => {
+                  switchTabPlayer();
+                  setPlayerName('');
+                }}
+                title="Start a separate player identity in this tab without logging out other tabs"
                 className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:text-white"
               >
-                Reset Session
+                New Player (This Tab)
               </button>
             </div>
           ) : (
