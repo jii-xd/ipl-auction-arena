@@ -188,9 +188,9 @@ export function LiveAuctionPage() {
 
   return (
     <div className="space-y-5">
-      <div className="grid xl:grid-cols-12 gap-5">
-        {/* Left: Main Player Block */}
-        <section className="xl:col-span-8 rounded-2xl border border-slate-800 bg-[#0f172a] p-5 sm:p-6 flex flex-col justify-between">
+      <div className="grid lg:grid-cols-12 gap-5 items-start">
+        {/* Left: Main Player Block (locked height prevents any layout shift between active lot & SOLD/UNSOLD verdict) */}
+        <section className="lg:col-span-8 h-[500px] sm:h-[520px] rounded-2xl border border-slate-800 bg-[#0f172a] p-5 sm:p-6 flex flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-800">
             <div className="flex items-center gap-2">
               <StatusBadge status={auctionState} />
@@ -224,7 +224,7 @@ export function LiveAuctionPage() {
           </div>
 
           {activeEntry ? (
-            <div className="py-5 space-y-6">
+            <div className="flex-1 flex flex-col justify-between py-4 gap-4 overflow-y-auto pr-1">
               <div className="flex flex-col sm:flex-row gap-6 items-start sm:items-center">
                 <button
                   type="button"
@@ -410,67 +410,69 @@ export function LiveAuctionPage() {
               )}
             </div>
           ) : lastAnnouncement ? (
-            <div
-              className={`my-4 rounded-2xl border p-8 sm:p-10 text-center space-y-4 ${
-                lastAnnouncement.outcome === 'sold'
-                  ? 'border-amber-400/60 bg-amber-500/10 text-amber-100'
-                  : 'border-red-500/60 bg-red-500/10 text-red-100'
-              }`}
-            >
-              <div className="flex justify-center">
-                <span
-                  className={`rounded-xl px-5 py-1.5 font-display text-3xl font-extrabold uppercase tracking-wider shadow ${
-                    lastAnnouncement.outcome === 'sold' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'
-                  }`}
-                >
-                  {lastAnnouncement.outcome}
-                </span>
-              </div>
+            <div className="flex-1 flex flex-col justify-center py-4">
+              <div
+                className={`rounded-2xl border p-6 sm:p-8 text-center space-y-4 ${
+                  lastAnnouncement.outcome === 'sold'
+                    ? 'border-amber-400/60 bg-amber-500/10 text-amber-100'
+                    : 'border-red-500/60 bg-red-500/10 text-red-100'
+                }`}
+              >
+                <div className="flex justify-center">
+                  <span
+                    className={`rounded-xl px-5 py-1.5 font-display text-3xl font-extrabold uppercase tracking-wider shadow ${
+                      lastAnnouncement.outcome === 'sold' ? 'bg-amber-400 text-slate-950' : 'bg-red-500 text-white'
+                    }`}
+                  >
+                    {lastAnnouncement.outcome}
+                  </span>
+                </div>
 
-              <div className="space-y-1">
-                <h2 className="font-display text-4xl sm:text-5xl font-extrabold text-white">
-                  {lastAnnouncement.player?.name}
-                </h2>
-                <p className="text-xs text-slate-300">{lastAnnouncement.player?.role}</p>
-              </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-4xl sm:text-5xl font-extrabold text-white">
+                    {lastAnnouncement.player?.name}
+                  </h2>
+                  <p className="text-xs text-slate-300">{lastAnnouncement.player?.role}</p>
+                </div>
 
-              {lastAnnouncement.outcome === 'sold' ? (
-                <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-xl border border-amber-400/40 bg-slate-950/70 px-5 py-3">
-                  {lastAnnouncement.franchise && <TeamLogo franchise={lastAnnouncement.franchise} size="md" />}
-                  <div className="text-left">
-                    <div className="text-xs text-slate-400">Acquired By</div>
-                    <div className="text-sm font-bold text-white">{lastAnnouncement.franchise?.name}</div>
-                  </div>
-                  <div className="h-7 w-px bg-slate-800 hidden sm:block" />
-                  <div className="text-left">
-                    <div className="text-xs text-slate-400">Final Price</div>
-                    <div className="font-display text-2xl font-extrabold text-amber-300">
-                      {formatRupees(lastAnnouncement.price)}
+                {lastAnnouncement.outcome === 'sold' ? (
+                  <div className="inline-flex flex-wrap items-center justify-center gap-3 rounded-xl border border-amber-400/40 bg-slate-950/70 px-5 py-3">
+                    {lastAnnouncement.franchise && <TeamLogo franchise={lastAnnouncement.franchise} size="md" />}
+                    <div className="text-left">
+                      <div className="text-xs text-slate-400">Acquired By</div>
+                      <div className="text-sm font-bold text-white">{lastAnnouncement.franchise?.name}</div>
+                    </div>
+                    <div className="h-7 w-px bg-slate-800 hidden sm:block" />
+                    <div className="text-left">
+                      <div className="text-xs text-slate-400">Final Price</div>
+                      <div className="font-display text-2xl font-extrabold text-amber-300">
+                        {formatRupees(lastAnnouncement.price)}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ) : (
-                <p className="text-xs text-red-200">
-                  {lastAnnouncement.addedToUnsoldPool
-                    ? 'Added to Single Recall Unsold Pool'
-                    : 'Excluded from Recall Pool'}
-                </p>
-              )}
+                ) : (
+                  <p className="text-xs text-red-200">
+                    {lastAnnouncement.addedToUnsoldPool
+                      ? 'Added to Single Recall Unsold Pool'
+                      : 'Excluded from Recall Pool'}
+                  </p>
+                )}
 
-              {!isAutoMode && (
-                <div>
-                  <button
-                    type="button"
-                    onClick={clearAnnouncement}
-                    className="rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-slate-300 hover:border-emerald-400 hover:text-white"
-                  >
-                    Continue
-                  </button>
-                </div>
-              )}
+                {!isAutoMode && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={clearAnnouncement}
+                      className="rounded-lg border border-slate-700 px-3 py-1.5 text-[11px] text-slate-300 hover:border-emerald-400 hover:text-white"
+                    >
+                      Continue
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="py-14 text-center space-y-4">
+            <div className="flex-1 flex flex-col justify-center py-6 text-center space-y-4 overflow-y-auto">
               <div className="mx-auto h-14 w-14 rounded-2xl border border-slate-700 bg-slate-900 grid place-items-center text-emerald-400">
                 <Gavel size={24} />
               </div>
@@ -554,7 +556,7 @@ export function LiveAuctionPage() {
         </section>
 
         {/* Right: Bidding Panel & Franchise Status */}
-        <aside className="xl:col-span-4 rounded-2xl border border-slate-800 bg-[#0f172a] p-5 flex flex-col justify-between space-y-5">
+        <aside className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#0f172a] p-5 flex flex-col justify-between space-y-5">
           {myFranchise ? (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
