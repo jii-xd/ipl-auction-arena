@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
-import { Link, NavLink, Outlet, useParams } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowLeftRight,
   Award,
   BarChart3,
+  Bell,
   BrainCircuit,
   Check,
   Copy,
@@ -25,19 +26,56 @@ import { TeamLogo } from '../../components/TeamLogo.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { RoomProvider, useRoom } from '../../context/RoomContext.jsx';
 import { api, getErrorMessage } from '../../services/api.js';
-import { formatRupees, titleCase } from '../../utils/format.js';
+import { copyTextToClipboard, formatRupees, titleCase } from '../../utils/format.js';
 
 function RoomShellInner() {
   const { id } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const { user, notify } = useAuth();
-  const { room, franchises, myFranchise, isOrganizer, connected, error, refresh } = useRoom();
+  const { room, franchises, trades, myFranchise, isOrganizer, connected, error, auctionRedirectEvent, refresh } = useRoom();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [teamPickerOpen, setTeamPickerOpen] = useState(false);
   const [dismissedPicker, setDismissedPicker] = useState(false);
   const [busySeat, setBusySeat] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [busyTradeId, setBusyTradeId] = useState('');
+  const prevTradeCountRef = useRef(0);
 
   const isAutoMode = room?.rules?.auctioneerMode === 'auto';
   const canPickTeam = Boolean(room) && (!isOrganizer || isAutoMode);
+
+  // Redirect every participant inside the room to Live Auction tab when Main / Recall starts
+  useEffect(() => {
+    if (!auctionRedirectEvent || !id) return;
+    const livePath = `/room/${id}`;
+    if (location.pathname !== livePath && location.pathname !== `${livePath}/`) {
+      navigate(livePath);
+    }
+  }, [auctionRedirectEvent, id, location.pathname, navigate]);
+
+  // Actionable trade notifications for this user (incoming proposals for franchise, or awaiting organizer approval)
+  const actionableTrades = useMemo(() => {
+    const items = [];
+    const seen = new Set();
+    for (const t of trades || []) {
+      const forMyTeam =
+        myFranchise && t.status === 'proposed' && String(t.to?._id || t.to) === String(myFranchise._id);
+      const forOrganizer = isOrganizer && t.status === 'awaiting_organizer';
+      if ((forMyTeam || forOrganizer) && !seen.has(t._id)) {
+        seen.add(t._id);
+        items.push({ ...t, kind: forOrganizer ? 'organizer' : 'incoming' });
+      }
+    }
+    return items;
+  }, [trades, myFranchise, isOrganizer]);
+
+  useEffect(() => {
+    if (actionableTrades.length > prevTradeCountRef.current) {
+      notify(`New trade notification (${actionableTrades.length} pending)`, 'gold');
+    }
+    prevTradeCountRef.current = actionableTrades.length;
+  }, [actionableTrades.length, notify]);
 
   // Prompt participants (and host in automated mode) to pick 1 of the available teams on room entry
   const shouldShowTeamPicker =
@@ -77,10 +115,27 @@ function RoomShellInner() {
     ...(isOrganizer ? [{ to: `/room/${id}/organizer`, icon: Settings, label: 'Organizer Desk' }] : [])
   ];
 
-  const copyInviteLink = () => {
+  const copyInviteLink = async () => {
     const link = `${window.location.origin}/join/${room.code}?invite=${room.inviteToken}`;
-    navigator.clipboard?.writeText(link);
-    notify('Invitation link copied to clipboard');
+    const copied = await copyTextToClipboard(link);
+    if (copied) {
+      notify(`Invite link copied: ${link}`);
+    } else {
+      window.prompt('Copy this room invite link:', link);
+    }
+  };
+
+  const handleQuickTradeDecision = async (tradeId, decision) => {
+    setBusyTradeId(tradeId);
+    try {
+      await api.post(`/rooms/${id}/trades/${tradeId}/decide`, { decision });
+      notify(`Trade ${decision}ed`);
+      await refresh();
+    } catch (err) {
+      notify(getErrorMessage(err, 'Trade action failed'), 'error');
+    } finally {
+      setBusyTradeId('');
+    }
   };
 
   const claimTeam = async (franchiseId) => {
@@ -263,6 +318,112 @@ function RoomShellInner() {
               <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
               {connected ? 'Live Sync' : 'Reconnecting'}
             </span>
+
+            {/* Top-Right Notification Bell for Incoming Trade Proposals */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifOpen((prev) => !prev)}
+                title="Trade notifications"
+                className="relative rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-200 hover:border-emerald-400 transition"
+              >
+                <Bell size={16} />
+                {actionableTrades.length > 0 && (
+                  <span className="absolute -right-1.5 -top-1.5 min-w-[18px] h-[18px] rounded-full bg-amber-400 px-1 text-[10px] font-extrabold text-slate-950 grid place-items-center shadow">
+                    {actionableTrades.length}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-700 bg-[#0f172a] p-4 shadow-2xl z-50 space-y-3">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      Trade Notifications ({actionableTrades.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNotifOpen(false)}
+                      className="text-slate-400 hover:text-white"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  {actionableTrades.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-3 text-center">
+                      No pending trade proposals right now.
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                      {actionableTrades.map((t) => (
+                        <div key={t._id} className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 font-semibold text-white">
+                              <TeamLogo franchise={t.from} size="xs" />
+                              <span>{t.from?.shortName}</span>
+                              <ArrowLeftRight size={12} className="text-emerald-400" />
+                              <TeamLogo franchise={t.to} size="xs" />
+                              <span>{t.to?.shortName}</span>
+                            </div>
+                            <span className="text-[10px] text-amber-300 font-semibold">
+                              {t.kind === 'organizer' ? 'Needs Organizer' : 'Proposal'}
+                            </span>
+                          </div>
+
+                          <div className="text-[11px] text-slate-300 space-y-0.5">
+                            <div>
+                              <span className="text-slate-400">{t.from?.shortName} offers: </span>
+                              {t.offeredPlayers?.map((p) => p.name).join(', ') || 'None'}
+                            </div>
+                            <div>
+                              <span className="text-slate-400">{t.to?.shortName} gives: </span>
+                              {t.requestedPlayers?.map((p) => p.name).join(', ') || 'None'}
+                            </div>
+                            {t.cash > 0 && (
+                              <div className="text-amber-300">
+                                Cash: {formatRupees(t.cash)} (
+                                {t.cashDirection === 'from_to_to'
+                                  ? `${t.from?.shortName} → ${t.to?.shortName}`
+                                  : `${t.to?.shortName} → ${t.from?.shortName}`}
+                                )
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              disabled={busyTradeId === t._id}
+                              onClick={() => handleQuickTradeDecision(t._id, 'approve')}
+                              className="flex-1 rounded-lg bg-emerald-400 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+                            >
+                              {t.kind === 'organizer' ? 'Approve & Execute' : 'Accept'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyTradeId === t._id}
+                              onClick={() => handleQuickTradeDecision(t._id, 'reject')}
+                              className="flex-1 rounded-lg border border-red-500/40 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-40"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <Link
+                    to={`/room/${id}/trades`}
+                    onClick={() => setNotifOpen(false)}
+                    className="block w-full rounded-lg border border-slate-700 py-2 text-center text-xs font-semibold text-emerald-300 hover:border-emerald-400"
+                  >
+                    Open Trade Center →
+                  </Link>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 

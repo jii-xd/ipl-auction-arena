@@ -14,8 +14,10 @@ export function RoomProvider({ roomId, children }) {
   const [connected, setConnected] = useState(false);
   const [lastAnnouncement, setLastAnnouncement] = useState(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [auctionRedirectEvent, setAuctionRedirectEvent] = useState(0);
   const [ready, setReady] = useState(() => Boolean(getAuthToken()));
   const socketRef = useRef(null);
+  const lastPhaseRef = useRef(null);
 
   useEffect(() => {
     if (getAuthToken()) {
@@ -30,6 +32,18 @@ export function RoomProvider({ roomId, children }) {
   const applySnapshot = useCallback((nextSnap) => {
     if (nextSnap?.serverNow) {
       setServerOffsetMs(new Date(nextSnap.serverNow).getTime() - Date.now());
+    }
+    const nextStatus = nextSnap?.room?.status;
+    if (
+      lastPhaseRef.current &&
+      nextStatus &&
+      lastPhaseRef.current !== nextStatus &&
+      ['main', 'recall'].includes(nextStatus)
+    ) {
+      setAuctionRedirectEvent(Date.now());
+    }
+    if (nextStatus) {
+      lastPhaseRef.current = nextStatus;
     }
     setSnapshot(nextSnap);
     setError('');
@@ -77,6 +91,27 @@ export function RoomProvider({ roomId, children }) {
     });
 
     socket.on('state:dirty', () => {
+      socket.emit('state:request', { roomId });
+    });
+
+    socket.on('room:phase', (payload) => {
+      socket.emit('state:request', { roomId });
+      if (payload?.status === 'main' || payload?.status === 'recall') {
+        setAuctionRedirectEvent(Date.now());
+        notify(
+          payload.status === 'recall' ? 'Single recall round started! Redirecting to Live Auction.' : 'Main auction started! Redirecting to Live Auction.'
+        );
+      }
+    });
+
+    socket.on('auction:state', (payload) => {
+      socket.emit('state:request', { roomId });
+      if (payload?.state === 'live') {
+        setAuctionRedirectEvent(Date.now());
+      }
+    });
+
+    socket.on('trade:updated', () => {
       socket.emit('state:request', { roomId });
     });
 
@@ -134,6 +169,7 @@ export function RoomProvider({ roomId, children }) {
         error,
         lastAnnouncement,
         serverOffsetMs,
+        auctionRedirectEvent,
         refresh
       }}
     >

@@ -55,15 +55,17 @@ export function RoomsLobbyPage() {
     loadRooms();
   }, [user?._id]);
 
-  // Auto-handle direct invite links (/join/:code?invite=...) without login
+  // Auto-handle direct invite links (/join/:code?invite=... or /?code=...) without login
   useEffect(() => {
     const inviteToken = searchParams.get('invite');
-    if (!paramCode && !inviteToken) return;
+    const queryCode = searchParams.get('code');
+    const effectiveCode = paramCode || queryCode;
+    if (!effectiveCode && !inviteToken) return;
     (async () => {
       try {
         await ensureGuestSession({ name: playerName, role: 'spectator' });
         const { data } = await api.post('/rooms/join', {
-          code: paramCode ? paramCode.toUpperCase() : undefined,
+          code: effectiveCode ? effectiveCode.toUpperCase() : undefined,
           inviteToken: inviteToken || undefined
         });
         navigate(`/room/${data._id}`);
