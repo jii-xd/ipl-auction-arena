@@ -11,7 +11,9 @@ export const env = {
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5178',
-  aiApiKey: process.env.AI_API_KEY || '',
-  aiModel: process.env.AI_MODEL || '',
+  geminiApiKey: process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '',
+  geminiModel: process.env.GEMINI_MODEL || process.env.AI_MODEL || 'gemini-2.5-flash',
+  aiApiKey: process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '',
+  aiModel: process.env.GEMINI_MODEL || process.env.AI_MODEL || 'gemini-2.5-flash',
   nodeEnv: process.env.NODE_ENV || 'development'
 };

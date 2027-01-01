@@ -219,5 +219,7 @@ export const runEvaluationSchema = z.object({
   scope: z.enum(['all', 'franchise']).default('all'),
   target: z.enum(['squad', 'playing_xi']).default('squad'),
   franchiseId: z.string().optional(),
-  prompt: z.string().trim().max(12000).optional()
+  prompt: z.string().trim().max(12000).optional(),
+  apiKey: z.string().trim().max(300).optional(),
+  model: z.string().trim().max(80).optional()
 });

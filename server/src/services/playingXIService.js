@@ -5,8 +5,8 @@ import { recordAudit } from './auditService.js';
 export async function submitPlayingXI({ roomId, franchiseId, players, captain, viceCaptain, wicketkeeper, actorId }) {
   const room = await AuctionRoom.findById(roomId);
   if (!room) throw fail('Room not found', 404);
-  if (room.status !== 'playing-xi') {
-    throw fail('Playing XI submission is only open during the Playing XI phase', 400);
+  if (!['main', 'recall', 'playing-xi'].includes(room.status)) {
+    throw fail('Playing XI submission is open during the auction and Playing XI phases', 400);
   }
 
   const team = await Franchise.findOne({ _id: franchiseId, room: roomId });
@@ -33,7 +33,12 @@ export async function submitPlayingXI({ roomId, franchiseId, players, captain, v
     .populate('player')
     .lean();
 
-  const overseasLimit = room.rules.xiConstraints?.maxOverseas ?? room.rules.maxOverseas;
+  const wkEntry = xiEntries.find((e) => String(e._id) === String(wicketkeeper));
+  if (!wkEntry || wkEntry.player?.role !== 'Wicketkeeper') {
+    throw fail('Selected Wicketkeeper must be a designated Wicketkeeper player in your Playing XI', 400);
+  }
+
+  const overseasLimit = Math.min(4, room.rules.xiConstraints?.maxOverseas ?? 4);
   const overseasCount = xiEntries.filter((e) => e.player?.overseas).length;
   if (overseasCount > overseasLimit) {
     throw fail(`Playing XI allows at most ${overseasLimit} overseas players (selected ${overseasCount})`, 400);
@@ -90,7 +95,7 @@ export async function submitPlayingXI({ roomId, franchiseId, players, captain, v
 
 export async function listPlayingXIs(roomId) {
   return PlayingXI.find({ room: roomId })
-    .populate('franchise', 'name shortName color')
+    .populate('franchise', 'name shortName color logo')
     .populate({ path: 'players', populate: { path: 'player' } })
     .populate({ path: 'bench', populate: { path: 'player' } })
     .populate({ path: 'captain', populate: { path: 'player' } })

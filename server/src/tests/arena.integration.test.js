@@ -412,10 +412,13 @@ test('full end-to-end auction, auth, isolation, bidding, retention, trades, unso
   const xiOpen = await req(`/rooms/${roomA._id}/transitions/playing-xi`, { method: 'POST', token: orgToken });
   assert.equal(xiOpen.status, 200);
 
-  // Playing XI validation: reject duplicate captain & vice-captain
+  // Playing XI validation: reject duplicate captain & vice-captain, and reject non-wicketkeeper in WK slot
   snap = (await req(`/rooms/${roomA._id}`, { token: o1Token })).data;
   const f1Squad = snap.franchises.find((f) => f._id === f1._id).players;
-  const xiIds = f1Squad.slice(0, 11).map((p) => p._id);
+  const wkPlayer = f1Squad.find((p) => p.role === 'Wicketkeeper');
+  const nonWkPlayers = f1Squad.filter((p) => p.role !== 'Wicketkeeper');
+  const xiEntries = [wkPlayer, ...nonWkPlayers.slice(0, 10)];
+  const xiIds = xiEntries.map((p) => p._id);
 
   const invalidXI = await req(`/rooms/${roomA._id}/playing-xi`, {
     method: 'POST',
@@ -423,11 +426,23 @@ test('full end-to-end auction, auth, isolation, bidding, retention, trades, unso
     body: {
       players: xiIds,
       captain: xiIds[0],
-      viceCaptain: xiIds[0],
-      wicketkeeper: xiIds[1]
+      viceCaptain: xiIds[1],
+      wicketkeeper: nonWkPlayers[0]._id
     }
   });
   assert.equal(invalidXI.status, 400);
+
+  const dupCapXI = await req(`/rooms/${roomA._id}/playing-xi`, {
+    method: 'POST',
+    token: o1Token,
+    body: {
+      players: xiIds,
+      captain: xiIds[0],
+      viceCaptain: xiIds[0],
+      wicketkeeper: wkPlayer._id
+    }
+  });
+  assert.equal(dupCapXI.status, 400);
 
   // Valid Playing XI submission
   const validXI = await req(`/rooms/${roomA._id}/playing-xi`, {
@@ -435,9 +450,9 @@ test('full end-to-end auction, auth, isolation, bidding, retention, trades, unso
     token: o1Token,
     body: {
       players: xiIds,
-      captain: xiIds[0],
-      viceCaptain: xiIds[1],
-      wicketkeeper: xiIds[2]
+      captain: xiIds[1],
+      viceCaptain: xiIds[2],
+      wicketkeeper: wkPlayer._id
     }
   });
   assert.equal(validXI.status, 200);
@@ -1301,19 +1316,25 @@ test('updated Master Player DB roles/sets load cleanly, organizer can skip pool,
   await req(`/rooms/${room._id}/retention/lock`, { method: 'POST', token: orgToken });
   await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken });
 
-  // Skip first set ('Marquee Players') -> rotates it to back, moving to 'Capped Batsmen'
+  // Skip first set ('Marquee Players') -> moves remaining players out of Upcoming Players and advances to 'Capped Batsmen'
   const skipRes = await req(`/rooms/${room._id}/pool/skip-set`, { method: 'POST', token: orgToken });
   assert.equal(skipRes.status, 200);
   assert.equal(skipRes.data.skippedSet, 'Marquee Players');
   assert.equal(skipRes.data.nextSet, 'Capped Batsmen');
+  assert.ok(skipRes.data.movedCount >= 35);
 
   snap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  assert.equal(
+    snap.players.filter((p) => p.set === 'Marquee Players' && p.status === 'available').length,
+    0
+  );
   const cskPlayers = snap.players.filter((p) => p.previousFranchise === 'CSK' && p.status === 'available');
   assert.ok(cskPlayers.length >= 2);
   const lot1 = cskPlayers[0];
   const lot2 = cskPlayers[1];
 
-  // Path A: MI wins lot1 -> triggers 5s rtm_offer -> CSK uses RTM -> hikes +1 Cr -> MI answers YES -> sold to MI at hiked price (CSK keeps RTM card!)
+  // Mid-auction check: teams can complete a trade while bidding is live (if they hold sold/retained players)
+  // Path A: MI wins lot1 -> triggers 5s rtm_offer -> CSK uses RTM -> ONLY MI (winning bidder) can hike -> CSK confirms YES (sold to CSK via RTM, uses 1 card!)
   await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: lot1._id } });
   await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
   await req(`/rooms/${room._id}/bids`, {
@@ -1331,6 +1352,14 @@ test('updated Master Player DB roles/sets load cleanly, organizer can skip pool,
   assert.equal(settle1.data.pendingRtm, true);
   assert.equal(settle1.data.rtmState, 'rtm_offer');
 
+  // Winning bidder (MI) cannot answer Team A's RTM offer prompt
+  const badOfferByMi = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: miToken,
+    body: { action: 'offer', useRtm: false }
+  });
+  assert.equal(badOfferByMi.status, 403);
+
   const rtmOffer1 = await req(`/rooms/${room._id}/auction/rtm-respond`, {
     method: 'POST',
     token: cskToken,
@@ -1339,27 +1368,51 @@ test('updated Master Player DB roles/sets load cleanly, organizer can skip pool,
   assert.equal(rtmOffer1.status, 200);
   assert.equal(rtmOffer1.data.rtmState, 'rtm_hike');
 
+  // RTM user (CSK) & Organizer CANNOT enter the hike amount — ONLY winning bidder (MI) can hike!
   const hikedPrice1 = lot1.basePrice + 1 * CRORE;
-  const rtmHike1 = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+  const badHikeByRtmUser = await req(`/rooms/${room._id}/auction/rtm-respond`, {
     method: 'POST',
     token: cskToken,
+    body: { action: 'hike', amount: hikedPrice1 }
+  });
+  assert.equal(badHikeByRtmUser.status, 403);
+  const badHikeByOrg = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: orgToken,
+    body: { action: 'hike', amount: hikedPrice1 }
+  });
+  assert.equal(badHikeByOrg.status, 403);
+
+  const rtmHike1 = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: miToken,
     body: { action: 'hike', amount: hikedPrice1 }
   });
   assert.equal(rtmHike1.status, 200);
   assert.equal(rtmHike1.data.rtmState, 'rtm_confirm');
   assert.equal(rtmHike1.data.auction.rtm.hikeAmount, hikedPrice1);
 
-  const rtmConfirmYes = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+  // Winning bidder (MI) CANNOT confirm CSK's final RTM Yes/No
+  const badConfirmByMi = await req(`/rooms/${room._id}/auction/rtm-respond`, {
     method: 'POST',
     token: miToken,
     body: { action: 'confirm', accept: true }
   });
+  assert.equal(badConfirmByMi.status, 403);
+
+  const rtmConfirmYes = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: cskToken,
+    body: { action: 'confirm', accept: true }
+  });
   assert.equal(rtmConfirmYes.status, 200);
   assert.equal(rtmConfirmYes.data.settled.outcome, 'sold');
-  assert.equal(rtmConfirmYes.data.settled.franchise.shortName, 'MI');
+  assert.equal(rtmConfirmYes.data.settled.rtm, true);
+  assert.equal(rtmConfirmYes.data.settled.franchise.shortName, 'CSK');
   assert.equal(rtmConfirmYes.data.settled.price, hikedPrice1);
 
-  // Path B: MI wins lot2 -> CSK uses RTM -> hikes +50L -> MI answers NO -> sold to CSK via RTM (consumes 1 RTM card!)
+  // Path B: MI wins lot2 -> CSK uses RTM -> MI hikes +50L -> CSK answers NO -> sold to MI at hikedPrice2!
+  // Also nominate a 3rd player live & execute a mid-auction trade between CSK & MI while live bidding runs!
   await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: lot2._id } });
   await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
   await req(`/rooms/${room._id}/bids`, {
@@ -1370,15 +1423,45 @@ test('updated Master Player DB roles/sets load cleanly, organizer can skip pool,
   await req(`/rooms/${room._id}/auction/settle`, { method: 'POST', token: orgToken, body: { outcome: 'sold' } });
   await req(`/rooms/${room._id}/auction/rtm-respond`, { method: 'POST', token: cskToken, body: { action: 'offer', useRtm: true } });
   const hikedPrice2 = lot2.basePrice + 50 * LAKH;
-  await req(`/rooms/${room._id}/auction/rtm-respond`, { method: 'POST', token: cskToken, body: { action: 'hike', amount: hikedPrice2 } });
+  await req(`/rooms/${room._id}/auction/rtm-respond`, { method: 'POST', token: miToken, body: { action: 'hike', amount: hikedPrice2 } });
   const rtmConfirmNo = await req(`/rooms/${room._id}/auction/rtm-respond`, {
     method: 'POST',
-    token: miToken,
+    token: cskToken,
     body: { action: 'confirm', accept: false }
   });
   assert.equal(rtmConfirmNo.status, 200);
   assert.equal(rtmConfirmNo.data.settled.outcome, 'sold');
-  assert.equal(rtmConfirmNo.data.settled.rtm, true);
-  assert.equal(rtmConfirmNo.data.settled.franchise.shortName, 'CSK');
+  assert.equal(rtmConfirmNo.data.settled.rtm, false);
+  assert.equal(rtmConfirmNo.data.settled.franchise.shortName, 'MI');
   assert.equal(rtmConfirmNo.data.settled.price, hikedPrice2);
+
+  // Mid-auction trade during live bidding (CSK swaps lot1 for MI's lot2 while lot3 is live)
+  const lot3 = cskPlayers[2];
+  await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: lot3._id } });
+  await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
+  const midTrade = await req(`/rooms/${room._id}/trades`, {
+    method: 'POST',
+    token: cskToken,
+    body: {
+      type: 'player_for_player',
+      toFranchiseId: mi._id,
+      offeredPlayerIds: [lot1._id],
+      requestedPlayerIds: [lot2._id],
+      cash: 0
+    }
+  });
+  assert.equal(midTrade.status, 201);
+  const accTrade = await req(`/rooms/${room._id}/trades/${midTrade.data._id}/decide`, {
+    method: 'POST',
+    token: miToken,
+    body: { decision: 'approve' }
+  });
+  assert.equal(accTrade.status, 200);
+  const orgExecTrade = await req(`/rooms/${room._id}/trades/${midTrade.data._id}/decide`, {
+    method: 'POST',
+    token: orgToken,
+    body: { decision: 'approve' }
+  });
+  assert.equal(orgExecTrade.status, 200);
+  assert.equal(orgExecTrade.data.status, 'executed');
 });

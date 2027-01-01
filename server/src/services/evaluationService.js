@@ -181,11 +181,78 @@ function scorePlayersWithRubric(players, target, rules, team) {
   };
 }
 
-export async function runTeamEvaluation({ roomId, scope = 'all', target = 'squad', franchiseId = null, prompt = '', actorId }) {
+async function callGeminiEvaluation({ apiKey, model, roomName, target, prompt, teamsPayload }) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const dimensionList = EVALUATION_DIMENSIONS.map((d) => `${d.key} (${d.label})`).join(', ');
+
+  const systemInstruction = [
+    'You are an elite IPL cricket analyst and auction tactician.',
+    `Evaluate each franchise's ${target === 'playing_xi' ? 'Final Playing XI (with C/VC/WK & Bench)' : 'Full Squad'} strictly from the JSON data provided.`,
+    `Custom evaluation guidance from Organizer: ${prompt}`,
+    `Return ONLY valid JSON with this exact schema:`,
+    `{ "comparisonSummary": "string", "teams": [ { "shortName": "string", "overallScore": number (1.0-10.0), "reasoning": "string", "strengths": ["string"], "weaknesses": ["string"], "improvements": ["string"], "dimensions": [ { "key": "string", "score": number (1.0-10.0), "summary": "string" } ] } ] }`,
+    `Each team's dimensions array MUST contain all 16 dimension keys exactly once: ${dimensionList}.`
+  ].join('\n');
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(30000),
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `${systemInstruction}\n\nRoom: ${roomName}\nTarget: ${target}\nTeams Data:\n${JSON.stringify(teamsPayload, null, 2)}`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.25
+      }
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => response.statusText);
+    throw fail(`Gemini API error (${response.status}): ${errText.slice(0, 220)}`, 502);
+  }
+
+  const data = await response.json();
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw fail('Gemini API returned an empty evaluation response', 502);
+  }
+
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    throw fail('Could not parse structured JSON from Gemini API response', 502);
+  }
+  return parsed;
+}
+
+export async function runTeamEvaluation({
+  roomId,
+  scope = 'all',
+  target = 'squad',
+  franchiseId = null,
+  prompt = '',
+  apiKey = '',
+  model = '',
+  actorId
+}) {
   const room = await AuctionRoom.findById(roomId).lean();
   if (!room) throw fail('Room not found', 404);
 
   const effectivePrompt = prompt?.trim() || room.evaluationPrompt || DEFAULT_EVALUATION_PROMPT;
+  const effectiveApiKey = (apiKey || env.geminiApiKey || '').trim();
+  const effectiveModel = (model || env.geminiModel || 'gemini-2.5-flash').trim();
 
   const franchiseFilter = { room: roomId };
   if (scope === 'franchise') {
@@ -203,26 +270,117 @@ export async function runTeamEvaluation({ roomId, scope = 'all', target = 'squad
     target === 'playing_xi'
       ? await PlayingXI.find({ room: roomId })
           .populate({ path: 'players', populate: { path: 'player' } })
+          .populate({ path: 'captain', populate: { path: 'player' } })
+          .populate({ path: 'viceCaptain', populate: { path: 'player' } })
+          .populate({ path: 'wicketkeeper', populate: { path: 'player' } })
           .lean()
       : [];
   const xiByFranchise = new Map(xis.map((x) => [String(x.franchise), x]));
 
-  const evaluated = franchises.map((team) => {
+  const baselineEvaluated = franchises.map((team) => {
     let sourceEntries = (team.players || []).map(serializePoolEntry);
+    let xiMeta = null;
     if (target === 'playing_xi') {
       const xi = xiByFranchise.get(String(team._id));
       sourceEntries = xi ? (xi.players || []).map(serializePoolEntry) : [];
+      if (xi) {
+        xiMeta = {
+          captain: xi.captain?.player?.name || '',
+          viceCaptain: xi.viceCaptain?.player?.name || '',
+          wicketkeeper: xi.wicketkeeper?.player?.name || '',
+          benchCount: xi.bench?.length || 0
+        };
+      }
     }
 
     const analysis = scorePlayersWithRubric(sourceEntries, target, room.rules, team);
     return {
-      franchise: team._id,
-      franchiseName: team.name,
-      shortName: team.shortName || team.name,
-      rank: 0,
-      ...analysis
+      team,
+      sourceEntries,
+      xiMeta,
+      baseResult: {
+        franchise: team._id,
+        franchiseName: team.name,
+        shortName: team.shortName || team.name,
+        rank: 0,
+        ...analysis
+      }
     };
   });
+
+  let evaluated = baselineEvaluated.map((item) => item.baseResult);
+  let providerName = 'structured-rubric-engine';
+  let customComparison = '';
+
+  if (effectiveApiKey) {
+    const teamsPayload = baselineEvaluated.map(({ team, sourceEntries, xiMeta, baseResult }) => ({
+      franchiseName: team.name,
+      shortName: team.shortName || team.name,
+      xiMeta,
+      metrics: baseResult.metricsSnapshot,
+      players: sourceEntries.map((p) => ({
+        name: p.name,
+        role: p.role,
+        battingStyle: p.battingStyle,
+        bowlingStyle: p.bowlingStyle,
+        nationality: p.nationality,
+        overseas: p.overseas,
+        capped: p.capped,
+        skillset: p.skillset
+      }))
+    }));
+
+    const aiOut = await callGeminiEvaluation({
+      apiKey: effectiveApiKey,
+      model: effectiveModel,
+      roomName: room.name,
+      target,
+      prompt: effectivePrompt,
+      teamsPayload
+    });
+
+    const aiTeams = Array.isArray(aiOut?.teams) ? aiOut.teams : [];
+    evaluated = baselineEvaluated.map(({ baseResult }) => {
+      const matched = aiTeams.find(
+        (t) =>
+          String(t.shortName || '').toLowerCase() === String(baseResult.shortName || '').toLowerCase() ||
+          String(t.franchiseName || '').toLowerCase() === String(baseResult.franchiseName || '').toLowerCase()
+      );
+      if (!matched) return baseResult;
+
+      const aiDims = Array.isArray(matched.dimensions) ? matched.dimensions : [];
+      const mergedDimensions = EVALUATION_DIMENSIONS.map((dim) => {
+        const foundDim = aiDims.find((d) => d.key === dim.key);
+        const fallbackDim = baseResult.dimensions.find((d) => d.key === dim.key);
+        return {
+          key: dim.key,
+          label: dim.label,
+          score: Number.isFinite(Number(foundDim?.score)) ? clampScore(Number(foundDim.score)) : fallbackDim.score,
+          summary: String(foundDim?.summary || fallbackDim.summary || '')
+        };
+      });
+
+      const computedOverall = Number.isFinite(Number(matched.overallScore))
+        ? clampScore(Number(matched.overallScore))
+        : baseResult.overallScore;
+
+      return {
+        ...baseResult,
+        overallScore: computedOverall,
+        dimensions: mergedDimensions,
+        strengths: Array.isArray(matched.strengths) && matched.strengths.length ? matched.strengths.map(String) : baseResult.strengths,
+        weaknesses: Array.isArray(matched.weaknesses) && matched.weaknesses.length ? matched.weaknesses.map(String) : baseResult.weaknesses,
+        improvements:
+          Array.isArray(matched.improvements) && matched.improvements.length
+            ? matched.improvements.map(String)
+            : baseResult.improvements,
+        reasoning: String(matched.reasoning || baseResult.reasoning)
+      };
+    });
+
+    providerName = `gemini/${effectiveModel}`;
+    customComparison = String(aiOut?.comparisonSummary || '').trim();
+  }
 
   // Sort dynamically by computed overallScore to assign objective ranks
   evaluated.sort((a, b) => b.overallScore - a.overallScore);
@@ -230,14 +388,14 @@ export async function runTeamEvaluation({ roomId, scope = 'all', target = 'squad
     item.rank = idx + 1;
   });
 
-  const providerName = env.aiApiKey ? 'external-ai-adapter' : 'structured-rubric-engine';
   const comparisonSummary =
-    evaluated.length > 1
+    customComparison ||
+    (evaluated.length > 1
       ? `Top-ranked ${target === 'playing_xi' ? 'Playing XI' : 'Squad'}: ${evaluated[0].franchiseName} (${evaluated[0].overallScore}/10), followed by ${evaluated
           .slice(1, 3)
           .map((e) => `${e.franchiseName} (${e.overallScore}/10)`)
           .join(', ')}.`
-      : `${evaluated[0].franchiseName} evaluated at ${evaluated[0].overallScore}/10.`;
+      : `${evaluated[0].franchiseName} evaluated at ${evaluated[0].overallScore}/10.`);
 
   const record = await TeamEvaluation.create({
     room: roomId,
@@ -262,6 +420,13 @@ export async function runTeamEvaluation({ roomId, scope = 'all', target = 'squad
   });
 
   return record;
+}
+
+export async function getEvaluationProviderStatus() {
+  return {
+    geminiConfigured: Boolean(env.geminiApiKey),
+    defaultModel: env.geminiModel || 'gemini-2.5-flash'
+  };
 }
 
 export async function listEvaluations(roomId) {

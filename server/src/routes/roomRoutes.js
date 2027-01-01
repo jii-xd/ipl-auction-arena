@@ -18,7 +18,7 @@ import {
   startAuction
 } from '../services/auctionService.js';
 import { getRoomActivity, recordAudit } from '../services/auditService.js';
-import { listEvaluations, runTeamEvaluation } from '../services/evaluationService.js';
+import { getEvaluationProviderStatus, listEvaluations, runTeamEvaluation } from '../services/evaluationService.js';
 import { checkAndAutoCompleteIfSquadsFull, transitionRoomPhase } from '../services/phaseService.js';
 import {
   addPlayersToRoomPool,
@@ -802,6 +802,16 @@ export function createRoomRouter(emitter) {
       });
       notifyRoom(req.room._id, 'evaluation:created', { evaluationId: evaluation._id });
       res.status(201).json(evaluation);
+    })
+  );
+
+  router.get(
+    '/:id/evaluations/config',
+    authenticate,
+    requireRoomAccess,
+    asyncRoute(async (_req, res) => {
+      const cfg = await getEvaluationProviderStatus();
+      res.json(cfg);
     })
   );
 

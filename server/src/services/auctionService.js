@@ -922,9 +922,9 @@ export async function settleCurrentPlayer(roomId, actorId, { outcome, addToUnsol
 
 /**
  * 3-stage interactive RTM workflow:
- *  1) 'offer' (5s): RTM team decides Yes/No to use RTM.
- *  2) 'hike' (60s): RTM team chooses a hiked price (>= current price & <= their purse).
- *  3) 'confirm' (bid timer): Winning team chooses Yes (buy at hike) or No (sell to RTM team).
+ *  1) 'offer' (5s): Releasing team (Team A / rtmFranchise) decides Yes/No to use RTM.
+ *  2) 'hike' (60s): Winning bidder (Team B / winningFranchise) chooses a hiked price (>= current price & <= Team B purse).
+ *  3) 'confirm' (bid timer): Releasing team (Team A / rtmFranchise) chooses Yes (buy at hike via RTM) or No (sell to Team B at hike).
  */
 export async function respondToRtm(
   roomId,
@@ -945,18 +945,22 @@ export async function respondToRtm(
       throw fail('Active player entry not found', 404);
     }
 
-    const isOrganizer = isSystem || (actor?.role === 'organizer' && room.organizer.equals(actor._id));
     const round = room.auction.round || 'main';
     const rtmInfo = room.auction.rtm || {};
     const now = new Date();
+    const isRtmOwner = Boolean(
+      actorFranchiseId && rtmInfo.rtmFranchise && rtmInfo.rtmFranchise.equals(actorFranchiseId)
+    );
+    const isWinnerOwner = Boolean(
+      actorFranchiseId && rtmInfo.winningFranchise && rtmInfo.winningFranchise.equals(actorFranchiseId)
+    );
 
     if (action === 'offer') {
       if (room.auction.state !== 'rtm_offer') {
         throw fail('RTM offer window is not active', 409);
       }
-      const isRtmOwner = actorFranchiseId && rtmInfo.rtmFranchise && rtmInfo.rtmFranchise.equals(actorFranchiseId);
-      if (!isOrganizer && !isRtmOwner) {
-        throw fail('Only the RTM-eligible franchise or organizer can respond', 403);
+      if (!isSystem && !isRtmOwner) {
+        throw fail('Only the RTM-eligible franchise can accept or decline using RTM', 403);
       }
 
       if (!useRtm) {
@@ -991,9 +995,8 @@ export async function respondToRtm(
       if (room.auction.state !== 'rtm_hike') {
         throw fail('RTM hike window is not active', 409);
       }
-      const isRtmOwner = actorFranchiseId && rtmInfo.rtmFranchise && rtmInfo.rtmFranchise.equals(actorFranchiseId);
-      if (!isOrganizer && !isRtmOwner) {
-        throw fail('Only the RTM franchise or organizer can submit the hike price', 403);
+      if (!isSystem && !isWinnerOwner) {
+        throw fail('Only the highest-bidding winning franchise can submit the RTM price hike', 403);
       }
 
       const targetAmount = amount === null || amount === undefined ? rtmInfo.initialPrice : amount;
@@ -1001,12 +1004,15 @@ export async function respondToRtm(
         throw fail(`Hike price must be at least ${formatRupees(rtmInfo.initialPrice)}`, 400);
       }
 
-      const rtmTeam = await Franchise.findById(rtmInfo.rtmFranchise).session(session);
-      if (!rtmTeam) throw fail('RTM franchise not found', 404);
-      const rtmRemaining =
-        rtmTeam.initialPurse - rtmTeam.retentionSpend - rtmTeam.auctionSpend + rtmTeam.tradeAdjustment;
-      if (rtmRemaining < targetAmount) {
-        throw fail(`Insufficient purse (${formatRupees(rtmRemaining)} left) for RTM hike ${formatRupees(targetAmount)}`, 400);
+      const winningTeam = await Franchise.findById(rtmInfo.winningFranchise).session(session);
+      if (!winningTeam) throw fail('Winning franchise not found', 404);
+      const winnerRemaining =
+        winningTeam.initialPurse - winningTeam.retentionSpend - winningTeam.auctionSpend + winningTeam.tradeAdjustment;
+      if (winnerRemaining < targetAmount) {
+        throw fail(
+          `Insufficient purse (${formatRupees(winnerRemaining)} left) for ${winningTeam.shortName} to hike price to ${formatRupees(targetAmount)}`,
+          400
+        );
       }
 
       const confirmMs = (room.rules.timerSeconds || 15) * 1000;
@@ -1028,12 +1034,10 @@ export async function respondToRtm(
 
     if (action === 'confirm') {
       if (room.auction.state !== 'rtm_confirm') {
-        throw fail('Winning franchise confirmation window is not active', 409);
+        throw fail('RTM final buyer confirmation window is not active', 409);
       }
-      const isWinnerOwner =
-        actorFranchiseId && rtmInfo.winningFranchise && rtmInfo.winningFranchise.equals(actorFranchiseId);
-      if (!isOrganizer && !isWinnerOwner) {
-        throw fail('Only the winning franchise or organizer can answer Yes/No', 403);
+      if (!isSystem && !isRtmOwner) {
+        throw fail('Only the RTM-eligible franchise can decide whether to buy at the hiked price', 403);
       }
 
       const finalPrice = rtmInfo.hikeAmount || rtmInfo.initialPrice;
@@ -1041,10 +1045,10 @@ export async function respondToRtm(
         const settled = await finalizeSoldToFranchise(
           room,
           entry,
-          rtmInfo.winningFranchise,
+          rtmInfo.rtmFranchise,
           finalPrice,
           actor?._id || room.organizer,
-          { isRtm: false, round },
+          { isRtm: true, round },
           session
         );
         return { settled };
@@ -1053,10 +1057,10 @@ export async function respondToRtm(
       const settled = await finalizeSoldToFranchise(
         room,
         entry,
-        rtmInfo.rtmFranchise,
+        rtmInfo.winningFranchise,
         finalPrice,
         actor?._id || room.organizer,
-        { isRtm: true, round },
+        { isRtm: false, round },
         session
       );
       return { settled };
@@ -1511,8 +1515,9 @@ export function startAutoAuctionLoop(emitter) {
 }
 
 /**
- * Allows the Organizer to skip the current set/pool and immediately advance to the next set
- * with remaining available players (cancelling any unsettled active lot cleanly).
+ * Allows the Organizer to skip the current set/pool: moves all remaining un-auctioned players
+ * in that set out of Upcoming Players into the Unsold pool (excluded from recall unless shortlisted later)
+ * and advances cleanly to the next set.
  */
 export async function skipCurrentSet(roomId, actorId) {
   cancelAutoNextPlayer(roomId);
@@ -1533,12 +1538,6 @@ export async function skipCurrentSet(roomId, actorId) {
       if (activeEntry) {
         currentSet = activeEntry.set;
         activeEntry.status = 'available';
-        activeEntry.history.push({
-          type: 'corrected',
-          round: 'main',
-          note: `Returned to pool when skipping set ${currentSet}`,
-          at: new Date()
-        });
         await activeEntry.save(sessionOpt(session));
       }
       if (room.auction.sessionId) {
@@ -1575,13 +1574,47 @@ export async function skipCurrentSet(roomId, actorId) {
       throw fail('No available sets remaining in the main pool', 400);
     }
 
-    const otherAvailableSets = orderedSets.filter((s) => s !== currentSet && availableSetNames.has(s));
-    if (!otherAvailableSets.length) {
-      throw fail(`No other pool with available players left beyond "${currentSet}"`, 400);
+    const now = new Date();
+    const skippedEntries = await AuctionPool.find({
+      room: roomId,
+      set: currentSet,
+      status: 'available'
+    }).session(session);
+
+    for (const entry of skippedEntries) {
+      entry.status = 'unsold';
+      entry.history.push({
+        type: 'unsold',
+        round: 'main',
+        price: entry.basePrice,
+        note: `Skipped pool (${currentSet}) without bidding`,
+        at: now
+      });
+      await entry.save(sessionOpt(session));
+
+      await UnsoldPlayer.findOneAndUpdate(
+        { room: roomId, poolEntry: entry._id },
+        {
+          $setOnInsert: {
+            room: roomId,
+            poolEntry: entry._id,
+            player: entry.player,
+            originalBasePrice: entry.basePrice,
+            recallBasePrice: entry.basePrice,
+            round: 'main'
+          },
+          $set: {
+            addedToUnsoldPool: false,
+            recallOutcome: 'excluded'
+          }
+        },
+        { upsert: true, ...sessionOpt(session) }
+      );
     }
 
+    const otherAvailableSets = orderedSets.filter((s) => s !== currentSet && availableSetNames.has(s));
     const rotatedSets = [...orderedSets.filter((s) => s !== currentSet), currentSet];
-    const nextSet = otherAvailableSets[0];
+    const nextSet = otherAvailableSets[0] || null;
 
     room.rules.sets = rotatedSets;
     await room.save(sessionOpt(session));
@@ -1592,12 +1625,12 @@ export async function skipCurrentSet(roomId, actorId) {
         actor: actorId,
         actorRole: 'organizer',
         action: 'pool.set-skipped',
-        details: { skippedSet: currentSet, nextSet }
+        details: { skippedSet: currentSet, movedToUnsoldCount: skippedEntries.length, nextSet }
       },
       session
     );
 
-    return { skippedSet: currentSet, nextSet, sets: rotatedSets };
+    return { skippedSet: currentSet, movedCount: skippedEntries.length, nextSet, sets: rotatedSets };
   }, `room:${roomId}`);
 }
 

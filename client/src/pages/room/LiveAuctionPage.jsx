@@ -171,11 +171,20 @@ export function LiveAuctionPage() {
   );
 
   const upcomingPlayers = useMemo(() => {
-    if (room?.status === 'recall') {
-      return players.filter((p) => p.status === 'unsold' && recallEligibleIds.has(String(p._id)));
-    }
-    return players.filter((p) => p.status === 'available');
-  }, [players, room?.status, recallEligibleIds]);
+    const setsOrder = room?.rules?.sets || [];
+    const setRank = (setName) => {
+      const idx = setsOrder.indexOf(setName);
+      return idx === -1 ? 999 : idx;
+    };
+    const filtered =
+      room?.status === 'recall'
+        ? players.filter((p) => p.status === 'unsold' && recallEligibleIds.has(String(p._id)))
+        : players.filter((p) => p.status === 'available');
+    return [...filtered].sort((a, b) => {
+      const rankDiff = setRank(a.set) - setRank(b.set);
+      return rankDiff !== 0 ? rankDiff : (a.order ?? 0) - (b.order ?? 0);
+    });
+  }, [players, room?.status, room?.rules?.sets, recallEligibleIds]);
 
   const currentSetName = useMemo(() => {
     if (activeEntry?.set) return activeEntry.set;
@@ -216,16 +225,14 @@ export function LiveAuctionPage() {
   }, [rtmInfo?.winningFranchise, franchises]);
 
   const canActRtmTeam = Boolean(
-    rtmFranchiseObj && ((myFranchise && String(myFranchise._id) === String(rtmFranchiseObj._id)) || isOrganizer)
+    rtmFranchiseObj && myFranchise && String(myFranchise._id) === String(rtmFranchiseObj._id)
   );
   const canActWinningTeam = Boolean(
-    winningFranchiseObj && ((myFranchise && String(myFranchise._id) === String(winningFranchiseObj._id)) || isOrganizer)
+    winningFranchiseObj && myFranchise && String(myFranchise._id) === String(winningFranchiseObj._id)
   );
-  const isMyTeamPromptedRtm = Boolean(
-    myFranchise && rtmFranchiseObj && String(myFranchise._id) === String(rtmFranchiseObj._id)
-  );
+  const isMyTeamPromptedRtm = canActRtmTeam;
   const isMyTeamPromptedConfirm = Boolean(
-    myFranchise && winningFranchiseObj && String(myFranchise._id) === String(winningFranchiseObj._id)
+    myFranchise && rtmFranchiseObj && String(myFranchise._id) === String(rtmFranchiseObj._id)
   );
 
   const soldAnnouncementFranchise = useMemo(() => {
@@ -470,10 +477,16 @@ export function LiveAuctionPage() {
               )}
 
               {auctionState === 'rtm_hike' && (
-                <div className="rounded-2xl border border-amber-400/60 bg-amber-500/10 p-4 sm:p-5 text-center space-y-3">
+                <div
+                  className={`rounded-2xl border p-4 sm:p-5 text-center space-y-3 ${
+                    canActWinningTeam
+                      ? 'border-amber-400 bg-amber-500/15 shadow-[0_0_24px_rgba(251,191,36,0.3)]'
+                      : 'border-amber-400/50 bg-amber-500/10'
+                  }`}
+                >
                   <div className="flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-amber-300">
                     <Zap size={15} />
-                    <span>RTM Price Hike (1-Min Window)</span>
+                    <span>Winning Bidder Price Hike (1-Min Window)</span>
                     <span className="rounded-full bg-amber-400 text-slate-950 px-2 py-0.5 font-mono text-xs">
                       {secondsLeft ?? 60}s
                     </span>
@@ -481,21 +494,24 @@ export function LiveAuctionPage() {
                   <div>
                     <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white">{activeEntry.name}</h2>
                     <p className="text-xs text-slate-300">
-                      {rtmFranchiseObj?.shortName} exercised RTM! Current price: <strong>{formatRupees(rtmInfo?.initialPrice || currentPrice)}</strong>.
-                      Set the hiked price for {winningFranchiseObj?.shortName} to confirm.
+                      <strong className="text-sky-300">{rtmFranchiseObj?.shortName}</strong> used RTM! Only winning bidder{' '}
+                      <strong className="text-amber-300">{winningFranchiseObj?.shortName}</strong> can enter a final hiked price (&ge;{' '}
+                      <strong>{formatRupees(rtmInfo?.initialPrice || currentPrice)}</strong>).
                     </p>
                   </div>
-                  {canActRtmTeam ? (
+                  {canActWinningTeam ? (
                     <div className="space-y-2.5 max-w-md mx-auto">
                       <div className="flex flex-wrap justify-center gap-1.5">
                         {[0, 25 * LAKH, 50 * LAKH, 100 * LAKH, 200 * LAKH].map((delta) => {
                           const targetAmt = (rtmInfo?.initialPrice || currentPrice) + delta;
+                          const canAfford = (myFranchise?.remaining ?? Infinity) >= targetAmt;
                           return (
                             <button
                               key={delta}
                               type="button"
+                              disabled={!canAfford}
                               onClick={() => setHikeLakhs(String(Math.round(targetAmt / LAKH)))}
-                              className="rounded-lg border border-amber-400/40 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/20"
+                              className="rounded-lg border border-amber-400/40 bg-slate-950 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/20 disabled:opacity-35"
                             >
                               {delta === 0 ? `Keep ${formatRupees(targetAmt)}` : `+${formatRupees(delta).replace('₹', '')}`}
                             </button>
@@ -513,6 +529,7 @@ export function LiveAuctionPage() {
                         <input
                           type="number"
                           min={Math.round((rtmInfo?.initialPrice || currentPrice) / LAKH)}
+                          max={myFranchise ? Math.floor(myFranchise.remaining / LAKH) : undefined}
                           step="5"
                           required
                           value={hikeLakhs}
@@ -522,7 +539,11 @@ export function LiveAuctionPage() {
                         />
                         <button
                           type="submit"
-                          disabled={busy || !hikeLakhs}
+                          disabled={
+                            busy ||
+                            !hikeLakhs ||
+                            (myFranchise && Math.round(Number(hikeLakhs) * LAKH) > myFranchise.remaining)
+                          }
                           className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-40"
                         >
                           Confirm Hike ({hikeLakhs ? formatRupees(Math.round(Number(hikeLakhs) * LAKH)) : '—'})
@@ -531,7 +552,7 @@ export function LiveAuctionPage() {
                     </div>
                   ) : (
                     <p className="text-xs text-amber-200">
-                      {rtmFranchiseObj?.name} has {secondsLeft ?? 60}s to submit the hiked RTM amount…
+                      Waiting for winning bidder <strong>{winningFranchiseObj?.name}</strong> to enter the hiked price ({secondsLeft ?? 60}s)…
                     </p>
                   )}
                 </div>
@@ -541,14 +562,14 @@ export function LiveAuctionPage() {
                 <div
                   className={`rounded-2xl border p-4 sm:p-5 text-center space-y-3 ${
                     isMyTeamPromptedConfirm
-                      ? 'border-emerald-400 bg-emerald-500/15 animate-pulse shadow-[0_0_24px_rgba(52,211,153,0.35)]'
+                      ? 'border-sky-400 bg-sky-500/15 animate-pulse shadow-[0_0_24px_rgba(56,189,248,0.35)]'
                       : 'border-emerald-500/40 bg-emerald-500/10'
                   }`}
                 >
-                  <div className="flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-300">
+                  <div className="flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-sky-300">
                     <Gavel size={15} />
-                    <span>Final Buyer Decision</span>
-                    <span className="rounded-full bg-emerald-400 text-slate-950 px-2 py-0.5 font-mono text-xs">
+                    <span>Final RTM Purchase Confirmation</span>
+                    <span className="rounded-full bg-sky-400 text-slate-950 px-2 py-0.5 font-mono text-xs">
                       {secondsLeft ?? 15}s
                     </span>
                   </div>
@@ -557,37 +578,37 @@ export function LiveAuctionPage() {
                     <span className="text-amber-300">{formatRupees(rtmInfo?.hikeAmount || currentPrice)}</span>?
                   </h2>
                   <p className="text-xs text-slate-300">
-                    Asking <strong className="text-white">{winningFranchiseObj?.name}</strong>: YES sells to{' '}
-                    <strong>{winningFranchiseObj?.shortName}</strong> · NO sells to{' '}
-                    <strong className="text-sky-300">{rtmFranchiseObj?.shortName}</strong> (RTM).
+                    Asking <strong className="text-sky-300">{rtmFranchiseObj?.name}</strong> (RTM): YES buys via RTM at{' '}
+                    <strong>{formatRupees(rtmInfo?.hikeAmount || currentPrice)}</strong> · NO sells to{' '}
+                    <strong className="text-amber-300">{winningFranchiseObj?.shortName}</strong>.
                   </p>
-                  {canActWinningTeam ? (
+                  {canActRtmTeam ? (
                     <div className="flex justify-center gap-3 pt-1">
                       <button
                         type="button"
                         disabled={
                           busy ||
                           (myFranchise &&
-                            String(myFranchise._id) === String(winningFranchiseObj?._id) &&
+                            String(myFranchise._id) === String(rtmFranchiseObj?._id) &&
                             myFranchise.remaining < (rtmInfo?.hikeAmount || currentPrice))
                         }
                         onClick={() => handleRtmAction({ action: 'confirm', accept: true })}
-                        className="rounded-xl bg-emerald-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-40"
+                        className="rounded-xl bg-sky-400 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-40"
                       >
-                        YES — Buy at {formatRupees(rtmInfo?.hikeAmount || currentPrice)}
+                        YES — Buy at {formatRupees(rtmInfo?.hikeAmount || currentPrice)} (RTM)
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => handleRtmAction({ action: 'confirm', accept: false })}
-                        className="rounded-xl border border-sky-400/50 bg-sky-500/20 px-4 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/30"
+                        className="rounded-xl border border-amber-400/50 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
                       >
-                        NO — Sell to {rtmFranchiseObj?.shortName}
+                        NO — Sell to {winningFranchiseObj?.shortName}
                       </button>
                     </div>
                   ) : (
-                    <p className="text-xs text-emerald-200">
-                      Waiting for {winningFranchiseObj?.name} to answer Yes or No ({secondsLeft ?? 15}s)…
+                    <p className="text-xs text-sky-200">
+                      Waiting for {rtmFranchiseObj?.name} to answer Yes or No at {formatRupees(rtmInfo?.hikeAmount || currentPrice)} ({secondsLeft ?? 15}s)…
                     </p>
                   )}
                 </div>

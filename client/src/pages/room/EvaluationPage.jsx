@@ -13,17 +13,27 @@ export function EvaluationPage() {
 
   const [prompt, setPrompt] = useState(room?.evaluationPrompt || '');
   const [scope, setScope] = useState('all');
-  const [target, setTarget] = useState('squad');
+  const [target, setTarget] = useState('playing_xi');
   const [franchiseId, setFranchiseId] = useState(franchises[0]?._id || '');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.5-flash');
+  const [providerStatus, setProviderStatus] = useState({ geminiConfigured: false, defaultModel: 'gemini-2.5-flash' });
   const [history, setHistory] = useState([]);
   const [selectedEval, setSelectedEval] = useState(null);
   const [busy, setBusy] = useState(false);
 
   const loadHistory = async () => {
     try {
-      const { data } = await api.get(`/rooms/${id}/evaluations`);
+      const [{ data }, cfgRes] = await Promise.all([
+        api.get(`/rooms/${id}/evaluations`),
+        api.get(`/rooms/${id}/evaluations/config`).catch(() => ({ data: null }))
+      ]);
       setHistory(data);
       if (data.length && !selectedEval) setSelectedEval(data[0]);
+      if (cfgRes?.data) {
+        setProviderStatus(cfgRes.data);
+        if (cfgRes.data.defaultModel) setGeminiModel(cfgRes.data.defaultModel);
+      }
     } catch {
       // ignore
     }
@@ -56,7 +66,9 @@ export function EvaluationPage() {
         scope,
         target,
         franchiseId: scope === 'franchise' ? franchiseId || franchises[0]?._id : undefined,
-        prompt
+        prompt,
+        apiKey: geminiApiKey.trim() || undefined,
+        model: geminiModel
       });
       notify('Team evaluation completed');
       setSelectedEval(data);
@@ -80,9 +92,24 @@ export function EvaluationPage() {
 
       {isOrganizer && (
         <section className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
-          <h2 className="font-display text-2xl font-bold text-white inline-flex items-center gap-2">
-            <BrainCircuit size={18} className="text-emerald-400" /> Prompt & Evaluation Runner
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-2xl font-bold text-white inline-flex items-center gap-2">
+              <BrainCircuit size={18} className="text-emerald-400" /> Gemini AI &amp; Prompt Runner
+            </h2>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                providerStatus.geminiConfigured || geminiApiKey.trim()
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-400'
+              }`}
+            >
+              {providerStatus.geminiConfigured
+                ? `Gemini Ready (${providerStatus.defaultModel})`
+                : geminiApiKey.trim()
+                  ? 'Using Provided Gemini Key'
+                  : 'Offline Rubric (Add GEMINI_API_KEY)'}
+            </span>
+          </div>
           <textarea
             rows={3}
             value={prompt}
@@ -90,6 +117,33 @@ export function EvaluationPage() {
             className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs text-white"
             placeholder="Enter custom evaluation criteria prompt…"
           />
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300">
+                Gemini API Key {providerStatus.geminiConfigured ? '(Configured on server — optional override)' : '(Optional for Gemini live AI)'}
+              </span>
+              <input
+                type="password"
+                value={geminiApiKey}
+                onChange={(e) => setGeminiApiKey(e.target.value)}
+                placeholder={providerStatus.geminiConfigured ? 'Using server GEMINI_API_KEY' : 'Paste GEMINI_API_KEY (or set in server/.env)'}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-300">Gemini Model</span>
+              <select
+                value={geminiModel}
+                onChange={(e) => setGeminiModel(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              >
+                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              </select>
+            </label>
+          </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <select value={scope} onChange={(e) => setScope(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
@@ -102,8 +156,8 @@ export function EvaluationPage() {
               </select>
             )}
             <select value={target} onChange={(e) => setTarget(e.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
-              <option value="squad">Complete Squad</option>
               <option value="playing_xi">Final Playing XI</option>
+              <option value="squad">Complete Squad</option>
             </select>
 
             <button type="button" disabled={busy} onClick={savePrompt} className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5">

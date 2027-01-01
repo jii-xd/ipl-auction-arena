@@ -11,9 +11,6 @@ function validateTradeWindow(room) {
   if (room.status === 'complete') {
     throw fail('Trading is closed because the auction room is completed', 400);
   }
-  if (room.auction.state === 'live') {
-    throw fail('Pause or finish live bidding before executing trades', 409);
-  }
   if (room.rules.tradeDeadline && new Date() > new Date(room.rules.tradeDeadline)) {
     throw fail('The trading deadline for this room has passed', 400);
   }
@@ -23,7 +20,7 @@ function validateTradeWindow(room) {
     throw fail('Pre-auction trading is disabled', 400);
   }
   if (!isPreAuction && !room.rules.allowPostAuctionTrades) {
-    throw fail('Post-auction trading is disabled', 400);
+    throw fail('Trading during/after the auction is disabled', 400);
   }
   return isPreAuction ? 'pre_auction' : 'post_auction';
 }
@@ -113,15 +110,21 @@ async function validateTradeFeasibility(
     throw fail(`${to.name} would exceed the overseas limit of ${room.rules.maxOverseas}`, 400);
   }
 
-  // Purse validation
-  const fromRemaining = from.initialPurse - from.retentionSpend - from.auctionSpend + from.tradeAdjustment;
-  const toRemaining = to.initialPurse - to.retentionSpend - to.auctionSpend + to.tradeAdjustment;
+  // Purse validation (reserve any live leading bid held by either franchise so cash trades stay safe mid-auction)
+  const activeBidHold =
+    room.auction?.leader && ['live', 'paused', 'rtm_offer', 'rtm_hike', 'rtm_confirm'].includes(room.auction.state)
+      ? room.auction.price || 0
+      : 0;
+  const fromHold = activeBidHold && room.auction.leader.equals(from._id) ? activeBidHold : 0;
+  const toHold = activeBidHold && room.auction.leader.equals(to._id) ? activeBidHold : 0;
+  const fromRemaining = from.initialPurse - from.retentionSpend - from.auctionSpend + from.tradeAdjustment - fromHold;
+  const toRemaining = to.initialPurse - to.retentionSpend - to.auctionSpend + to.tradeAdjustment - toHold;
   if (cash > 0) {
     if (cashDirection === 'from_to_to' && fromRemaining < cash) {
-      throw fail(`${from.name} has insufficient purse (${formatRupees(fromRemaining)}) for ${formatRupees(cash)} trade cash`, 400);
+      throw fail(`${from.name} has insufficient available purse (${formatRupees(fromRemaining)}) for ${formatRupees(cash)} trade cash`, 400);
     }
     if (cashDirection === 'to_from' && toRemaining < cash) {
-      throw fail(`${to.name} has insufficient purse (${formatRupees(toRemaining)}) for ${formatRupees(cash)} trade cash`, 400);
+      throw fail(`${to.name} has insufficient available purse (${formatRupees(toRemaining)}) for ${formatRupees(cash)} trade cash`, 400);
     }
   }
 
