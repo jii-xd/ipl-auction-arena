@@ -146,12 +146,12 @@ export function LiveAuctionPage() {
     return () => clearInterval(timerId);
   }, [auctionState, room?.auction?.endsAt, room?.auction?.remainingMs, serverOffsetMs]);
 
-  // Beep alert at 5, 4, 3, 2, 1 seconds when a player has no bids (going unsold)
+  // Beep alert at 5, 4, 3, 2, 1 seconds on every live lot countdown (both SOLD and UNSOLD)
   useEffect(() => {
-    if (auctionState === 'live' && !hasLeader && activeEntry?._id && secondsLeft >= 1 && secondsLeft <= 5) {
-      playCountdownBeepSfx(`unsold-beep:${activeEntry._id}:${secondsLeft}`, secondsLeft);
+    if (auctionState === 'live' && activeEntry?._id && secondsLeft >= 1 && secondsLeft <= 5) {
+      playCountdownBeepSfx(`countdown-beep:${activeEntry._id}:${room?.auction?.endsAt}:${secondsLeft}`, secondsLeft);
     }
-  }, [auctionState, hasLeader, secondsLeft, activeEntry?._id]);
+  }, [auctionState, secondsLeft, activeEntry?._id, room?.auction?.endsAt]);
 
   // Beep alert when the 5-second "DO YOU WANT TO USE RTM?" prompt opens
   useEffect(() => {
@@ -674,7 +674,15 @@ export function LiveAuctionPage() {
                   <span className="text-[10px] uppercase tracking-wider text-slate-400">Auction Clock</span>
                   <div className="mt-0.5 inline-flex items-center gap-1.5 font-display text-xl sm:text-2xl font-bold text-white">
                     <Clock3 size={16} className={secondsLeft !== null && secondsLeft <= 5 ? 'text-red-400 animate-pulse' : 'text-emerald-400'} />
-                    <span className={secondsLeft !== null && secondsLeft <= 5 && !hasLeader ? 'text-red-400' : ''}>
+                    <span
+                      className={
+                        secondsLeft !== null && secondsLeft <= 5
+                          ? hasLeader
+                            ? 'text-amber-300'
+                            : 'text-red-400'
+                          : ''
+                      }
+                    >
                       {secondsLeft !== null ? `${secondsLeft}s` : '—'}
                     </span>
                   </div>
