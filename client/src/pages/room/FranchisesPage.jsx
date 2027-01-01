@@ -9,7 +9,7 @@ import { formatRupees, formatTime, initials, titleCase } from '../../utils/forma
 
 export function FranchisesPage() {
   const { id } = useParams();
-  const { room, franchises, players } = useRoom();
+  const { room, franchises, players, myFranchise } = useRoom();
   const [selectedProfile, setSelectedProfile] = useState(null);
   const [transactions, setTransactions] = useState([]);
 
@@ -32,14 +32,38 @@ export function FranchisesPage() {
           const maxSq = room?.rules?.maxSquad || 25;
           const maxOs = room?.rules?.maxOverseas || 8;
           const roles = f.roleBreakdown || {};
+          const isMine = myFranchise && String(myFranchise._id) === String(f._id);
           return (
-            <article key={f._id} className="rounded-2xl border border-slate-800 bg-[#0f172a] p-5 space-y-4">
+            <article
+              key={f._id}
+              className={`rounded-2xl border p-5 space-y-4 ${
+                isMine ? 'border-emerald-400/60 bg-[#0f172a] shadow-[0_0_24px_rgba(16,185,129,0.12)]' : 'border-slate-800 bg-[#0f172a]'
+              }`}
+            >
               <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
                 <div className="flex items-center gap-3">
                   <TeamLogo franchise={f} size="lg" />
                   <div>
-                    <h2 className="font-display text-2xl font-bold text-white">{f.name}</h2>
-                    <p className="text-xs text-slate-400">Owner: {f.owner?.name || 'Unassigned'}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-2xl font-bold text-white">{f.name}</h2>
+                      {isMine && (
+                        <span className="rounded-md border border-emerald-400/50 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                          Your Team
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-slate-400">Player:</span>
+                      <span
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 font-bold ${
+                          f.owner?.name
+                            ? 'border-amber-400/50 bg-amber-400/15 text-amber-200 shadow-sm'
+                            : 'border-slate-700 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        {f.owner?.name || 'Unassigned'}
+                      </span>
+                    </div>
                   </div>
                 </div>
                 <div className="text-right">
@@ -123,7 +147,7 @@ export function FranchisesPage() {
                                   {initials(p.name)}
                                 </span>
                                 <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-white truncate">
+                                  <div className="text-xs sm:text-sm font-bold text-amber-200 truncate">
                                     {p.name} {p.overseas && <span className="text-[10px] text-amber-300">(OS)</span>}
                                   </div>
                                   <div className="text-[10px] text-slate-400">
@@ -156,7 +180,7 @@ export function FranchisesPage() {
                           {initials(p.name)}
                         </span>
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold text-white truncate">
+                          <div className="text-xs sm:text-sm font-bold text-emerald-200 truncate">
                             {p.name} {p.overseas && <span className="text-[10px] text-amber-300">(OS)</span>}
                           </div>
                           <div className="text-[10px] text-slate-400">

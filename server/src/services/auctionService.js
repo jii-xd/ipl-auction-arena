@@ -1424,9 +1424,11 @@ export function startAutoAuctionLoop(emitter) {
 
         try {
           const outcome = rm.auction?.leader ? 'sold' : 'unsold';
+          // In automated mode, unsold players go to the Unsold list as excluded by default
+          // so only the Organizer manually shortlists players for the automated recall round.
           const settled = await settleCurrentPlayer(rm._id, rm.organizer, {
             outcome,
-            addToUnsold: outcome === 'unsold'
+            addToUnsold: false
           });
           if (settled?.pendingRtm) {
             emitter?.emitRoomState(

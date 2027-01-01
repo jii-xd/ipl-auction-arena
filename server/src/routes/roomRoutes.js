@@ -660,7 +660,7 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const force = Boolean(req.body?.force);
       const room = await transitionRoomPhase(req.room._id, req.params.phase, req.user._id, { force });
-      if (room.rules?.auctioneerMode === 'auto' && room.status === 'main') {
+      if (room.rules?.auctioneerMode === 'auto' && (room.status === 'main' || room.status === 'recall')) {
         await autoPickAndStartNextPlayer(room._id, req.user._id);
       }
       notifyRoom(req.room._id, 'room:phase', { status: room.status });

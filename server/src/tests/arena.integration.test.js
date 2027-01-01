@@ -1177,7 +1177,7 @@ test('emergency name-matching entry restores existing Organizer and Player accou
   assert.equal(freshJoin.data.user.name, 'FreshFriend');
 });
 
-test('organizer can move current auction pool to unsold/recall pool, pick recall list manually, and nominate manually even in automated rooms', async () => {
+test('organizer can move current auction pool to unsold/recall pool, shortlist players manually, and automated recall auctions only shortlisted players', async () => {
   const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'RecallOrg', role: 'organizer' } });
   const orgToken = orgRes.data.token;
 
@@ -1211,6 +1211,15 @@ test('organizer can move current auction pool to unsold/recall pool, pick recall
   // Pick 2 specific players to include in Recall Pool manually
   const chosenTwo = snap.unsoldPlayers.slice(0, 2).map((u) => u.poolEntry._id);
   const skippedOne = snap.unsoldPlayers[2].poolEntry._id;
+  // Non-organizer cannot shortlist recall players
+  const playerUserRes = await req('/auth/guest', { method: 'POST', body: { name: 'NonOrgRecallCheck' } });
+  const nonOrgBulk = await req(`/rooms/${room._id}/unsold/bulk`, {
+    method: 'POST',
+    token: playerUserRes.data.token,
+    body: { poolEntryIds: chosenTwo, addToUnsoldPool: true }
+  });
+  assert.equal(nonOrgBulk.status, 403);
+
   const bulkRes = await req(`/rooms/${room._id}/unsold/bulk`, {
     method: 'POST',
     token: orgToken,
@@ -1219,13 +1228,22 @@ test('organizer can move current auction pool to unsold/recall pool, pick recall
   assert.equal(bulkRes.status, 200);
   assert.equal(bulkRes.data.updatedCount, 2);
 
-  // Open Single Recall Round (in auto mode it should stay ready for organizer manual/auto choice)
+  // Opening Single Recall Round in auto mode immediately auto-draws from organizer-shortlisted recall players
   const recallRes = await req(`/rooms/${room._id}/transitions/recall`, { method: 'POST', token: orgToken });
   assert.equal(recallRes.status, 200);
   assert.equal(recallRes.data.status, 'recall');
-  assert.equal(recallRes.data.auction.poolEntry, null);
 
-  // Excluded unsold player cannot be nominated; manually chosen player CAN be nominated even in auto mode
+  const recallSnap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  const autoPickedRecallId = String(recallSnap.room.auction.poolEntry?._id || recallSnap.room.auction.poolEntry);
+  assert.ok(chosenTwo.map(String).includes(autoPickedRecallId));
+  assert.notEqual(autoPickedRecallId, String(skippedOne));
+
+  // Excluded unsold player cannot be nominated even if requested manually
+  await req(`/rooms/${room._id}/auction/settle`, {
+    method: 'POST',
+    token: orgToken,
+    body: { outcome: 'unsold', addToUnsold: false }
+  });
   const badNom = await req(`/rooms/${room._id}/nominate`, {
     method: 'POST',
     token: orgToken,
@@ -1233,13 +1251,15 @@ test('organizer can move current auction pool to unsold/recall pool, pick recall
   });
   assert.equal(badNom.status, 400);
 
-  const goodNom = await req(`/rooms/${room._id}/nominate`, {
+  // Starting next automated recall pick draws the remaining shortlisted player automatically
+  const nextAutoRecall = await req(`/rooms/${room._id}/auction/start`, {
     method: 'POST',
-    token: orgToken,
-    body: { poolEntryId: chosenTwo[0] }
+    token: orgToken
   });
-  assert.equal(goodNom.status, 200);
-  assert.equal(String(goodNom.data.entry._id), String(chosenTwo[0]));
+  assert.equal(nextAutoRecall.status, 200);
+  const secondRecallId = String(nextAutoRecall.data.poolEntry);
+  assert.ok(chosenTwo.map(String).includes(secondRecallId));
+  assert.notEqual(secondRecallId, autoPickedRecallId);
 });
 
 test('updated Master Player DB roles/sets load cleanly, organizer can skip pool, and interactive 3-stage RTM workflow completes both Yes and No paths', async () => {

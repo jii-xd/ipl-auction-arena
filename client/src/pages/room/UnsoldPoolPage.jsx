@@ -155,7 +155,9 @@ export function UnsoldPoolPage() {
                 Move Current Auction Pool to Unsold / Recall Pool ({remainingMainPool.length} remaining)
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
-                Move un-auctioned players from the main pool so you can manually pick which players to include in the Recall Round.
+              {room?.rules?.auctioneerMode === 'auto'
+                ? 'Move un-auctioned players from the main pool so ONLY the Organizer manually picks which players enter the Automated Recall Round.'
+                : 'Move un-auctioned players from the main pool so you can manually pick which players to include in the Recall Round.'}
               </p>
             </div>
           </div>
@@ -193,24 +195,26 @@ export function UnsoldPoolPage() {
               <ArrowRightLeft size={14} /> Move to Unsold (Pick Recall List Manually)
             </button>
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                runAction(
-                  () =>
-                    api.post(`/rooms/${id}/unsold/move-pool`, {
-                      moveAll: moveSet === 'ALL',
-                      set: moveSet !== 'ALL' ? moveSet : undefined,
-                      includeInRecall: true
-                    }),
-                  'Moved and included players directly in Recall Pool'
-                )
-              }
-              className="rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
-            >
-              Move & Include in Recall
-            </button>
+            {room?.rules?.auctioneerMode !== 'auto' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  runAction(
+                    () =>
+                      api.post(`/rooms/${id}/unsold/move-pool`, {
+                        moveAll: moveSet === 'ALL',
+                        set: moveSet !== 'ALL' ? moveSet : undefined,
+                        includeInRecall: true
+                      }),
+                    'Moved and included players directly in Recall Pool'
+                  )
+                }
+                className="rounded-xl border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                Move & Include in Recall
+              </button>
+            )}
           </div>
         </section>
       )}
