@@ -1,13 +1,13 @@
-Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Auction_Set,Base_Price_INR_Lakhs
+player_id,player_name,country,origin,status,role,ipl_experience,ipl_franchise,auction_set,base_price_inr_lakhs
 51,Virat Kohli,India,Indian,Capped,Batter,Current IPL Squad (2027),RCB,Marquee Players,200
 28,Rohit Sharma,India,Indian,Capped,Batter,Current IPL Squad (2027),MI,Marquee Players,200
-27,Jasprit Bumrah,India,Indian,Capped,Bowler,Current IPL Squad (2027),MI,Marquee Players,200
+27,Jasprit Bumrah,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),MI,Marquee Players,200
 175,Hardik Pandya,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),PBKS,Marquee Players,200
 29,Suryakumar Yadav,India,Indian,Capped,Batter,Current IPL Squad (2027),MI,Marquee Players,200
 102,Rishabh Pant,India,Indian,Capped,Wicket-Keeper,Current IPL Squad (2027),DC,Marquee Players,200
-227,Pat Cummins,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),SRH,Marquee Players,200
+227,Pat Cummins,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),SRH,Marquee Players,200
 133,Jos Buttler,England,Overseas,Capped,Wicket-Keeper,Current IPL Squad (2027),GT,Marquee Players,200
-134,Rashid Khan,Afghanistan,Overseas,Capped,Bowler,Current IPL Squad (2027),GT,Marquee Players,200
+134,Rashid Khan,Afghanistan,Overseas,Capped,Spin Bowler,Current IPL Squad (2027),GT,Marquee Players,200
 228,Heinrich Klaasen,South Africa,Overseas,Capped,Wicket-Keeper,Current IPL Squad (2027),SRH,Marquee Players,200
 125,Shubman Gill,India,Indian,Capped,Batter,Current IPL Squad (2027),GT,Marquee Players,200
 174,Shreyas Iyer,India,Indian,Capped,Batter,Current IPL Squad (2027),PBKS,Marquee Players,200
@@ -17,8 +17,8 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 201,Ravindra Jadeja,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),RR,Marquee Players,200
 154,Nicholas Pooran,West Indies,Overseas,Capped,Wicket-Keeper,Current IPL Squad (2027),LSG,Marquee Players,200
 84,Sunil Narine,West Indies,Overseas,Capped,All-Rounder,Current IPL Squad (2027),KKR,Marquee Players,200
-180,Trent Boult,New Zealand,Overseas,Capped,Bowler,Current IPL Squad (2027),PBKS,Marquee Players,200
-262,Mitchell Starc,Australia,Overseas,Capped,Bowler,Former IPL / Released,DC (Prev),Marquee Players,200
+180,Trent Boult,New Zealand,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Marquee Players,200
+262,Mitchell Starc,Australia,Overseas,Capped,Fast Bowler,Former IPL / Released,DC (Prev),Marquee Players,200
 1,Ruturaj Gaikwad,India,Indian,Capped,Batter,Current IPL Squad (2027),CSK,Marquee Players,200
 76,Rinku Singh,India,Indian,Capped,Batter,Current IPL Squad (2027),KKR,Marquee Players,200
 30,Tilak Varma,India,Indian,Capped,Batter,Current IPL Squad (2027),MI,Marquee Players,200
@@ -32,13 +32,13 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 3,Shivam Dube,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),CSK,Marquee Players,200
 83,Ben Stokes,England,Overseas,Capped,All-Rounder,Current IPL Squad (2027),KKR,Marquee Players,200
 82,Cameron Green,Australia,Overseas,Capped,All-Rounder,Current IPL Squad (2027),KKR,Marquee Players,200
-31,Arshdeep Singh,India,Indian,Capped,Bowler,Current IPL Squad (2027),MI,Marquee Players,200
-127,Mohammed Siraj,India,Indian,Capped,Bowler,Current IPL Squad (2027),GT,Marquee Players,200
-135,Kagiso Rabada,South Africa,Overseas,Capped,Bowler,Current IPL Squad (2027),GT,Marquee Players,200
-206,Jofra Archer,England,Overseas,Capped,Bowler,Current IPL Squad (2027),RR,Marquee Players,200
-150,Kuldeep Yadav,India,Indian,Capped,Bowler,Current IPL Squad (2027),LSG,Marquee Players,200
-176,Yuzvendra Chahal,India,Indian,Capped,Bowler,Current IPL Squad (2027),PBKS,Marquee Players,200
-77,Varun Chakaravarthy,India,Indian,Capped,Bowler,Current IPL Squad (2027),KKR,Marquee Players,200
+31,Arshdeep Singh,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),MI,Marquee Players,200
+127,Mohammed Siraj,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),GT,Marquee Players,200
+135,Kagiso Rabada,South Africa,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),GT,Marquee Players,200
+206,Jofra Archer,England,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),RR,Marquee Players,200
+150,Kuldeep Yadav,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),LSG,Marquee Players,200
+176,Yuzvendra Chahal,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),PBKS,Marquee Players,200
+77,Varun Chakaravarthy,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),KKR,Marquee Players,200
 52,Rajat Patidar,India,Indian,Capped,Batter,Current IPL Squad (2027),RCB,Capped Batsmen,200
 107,Tristan Stubbs,South Africa,Overseas,Capped,Batter,Current IPL Squad (2027),DC,Capped Batsmen,200
 108,David Miller,South Africa,Overseas,Capped,Batter,Current IPL Squad (2027),DC,Capped Batsmen,200
@@ -181,40 +181,40 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 442,Logan van Beek,Netherlands,Overseas,Capped,All-Rounder,New / Uncapped,None,Capped All-Rounders,50
 443,Brandon McMullen,Scotland,Overseas,Capped,All-Rounder,New / Uncapped,None,Capped All-Rounders,50
 446,Dipendra Singh Airee,Nepal,Overseas,Capped,All-Rounder,New / Uncapped,None,Capped All-Rounders,50
-6,Avesh Khan,India,Indian,Capped,Bowler,Current IPL Squad (2027),CSK,Capped Fast Bowlers,200
-33,Matheesha Pathirana,Sri Lanka,Overseas,Capped,Bowler,Current IPL Squad (2027),MI,Capped Fast Bowlers,200
-54,Bhuvneshwar Kumar,India,Indian,Capped,Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,200
-59,Josh Hazlewood,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,200
-78,Harshit Rana,India,Indian,Capped,Bowler,Current IPL Squad (2027),KKR,Capped Fast Bowlers,200
-128,Prasidh Krishna,India,Indian,Capped,Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
-130,Harshal Patel,India,Indian,Capped,Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
-136,Anrich Nortje,South Africa,Overseas,Capped,Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
-151,Mayank Yadav,India,Indian,Capped,Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,200
-152,Deepak Chahar,India,Indian,Capped,Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,200
-204,Mohammed Shami,India,Indian,Capped,Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,200
-104,Mukesh Kumar,India,Indian,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
-109,Lungi Ngidi,South Africa,Overseas,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
-110,Kyle Jamieson,New Zealand,Overseas,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
-111,Sonny Baker,England,Overseas,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
-159,Spencer Johnson,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,150
-177,Akash Deep,India,Indian,Capped,Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,150
-182,Xavier Bartlett,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,150
-207,Nahid Rana,Bangladesh,Overseas,Capped,Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,150
-225,Khaleel Ahmed,India,Indian,Capped,Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
-226,T Natarajan,India,Indian,Capped,Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
-229,Nathan Ellis,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
-7,Tushar Deshpande,India,Indian,Capped,Bowler,Current IPL Squad (2027),CSK,Capped Fast Bowlers,100
-62,Nuwan Thushara,Sri Lanka,Overseas,Capped,Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,100
-63,Jacob Duffy,New Zealand,Overseas,Capped,Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,100
-89,Shamar Joseph,West Indies,Overseas,Capped,Bowler,Current IPL Squad (2027),KKR,Capped Fast Bowlers,100
-105,Jaydev Unadkat,India,Indian,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,100
-112,Mahli Beardman,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,100
-160,Dushmantha Chameera,Sri Lanka,Overseas,Capped,Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,100
-183,Ben Dwarshuis,Australia,Overseas,Capped,Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,100
-185,Richard Gleeson,England,Overseas,Capped,Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,100
-214,Sandeep Sharma,India,Indian,Capped,Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,100
-230,Eshan Malinga,Sri Lanka,Overseas,Capped,Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,100
-266,Mustafizur Rahman,Bangladesh,Overseas,Capped,Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,200
+6,Avesh Khan,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),CSK,Capped Fast Bowlers,200
+33,Matheesha Pathirana,Sri Lanka,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),MI,Capped Fast Bowlers,200
+54,Bhuvneshwar Kumar,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,200
+59,Josh Hazlewood,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,200
+78,Harshit Rana,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),KKR,Capped Fast Bowlers,200
+128,Prasidh Krishna,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
+130,Harshal Patel,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
+136,Anrich Nortje,South Africa,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),GT,Capped Fast Bowlers,200
+151,Mayank Yadav,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,200
+152,Deepak Chahar,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,200
+204,Mohammed Shami,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,200
+104,Mukesh Kumar,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
+109,Lungi Ngidi,South Africa,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
+110,Kyle Jamieson,New Zealand,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
+111,Sonny Baker,England,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,150
+159,Spencer Johnson,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,150
+177,Akash Deep,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,150
+182,Xavier Bartlett,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,150
+207,Nahid Rana,Bangladesh,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,150
+225,Khaleel Ahmed,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
+226,T Natarajan,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
+229,Nathan Ellis,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,150
+7,Tushar Deshpande,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),CSK,Capped Fast Bowlers,100
+62,Nuwan Thushara,Sri Lanka,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,100
+63,Jacob Duffy,New Zealand,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),RCB,Capped Fast Bowlers,100
+89,Shamar Joseph,West Indies,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),KKR,Capped Fast Bowlers,100
+105,Jaydev Unadkat,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,100
+112,Mahli Beardman,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,100
+160,Dushmantha Chameera,Sri Lanka,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,100
+183,Ben Dwarshuis,Australia,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,100
+185,Richard Gleeson,England,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,100
+214,Sandeep Sharma,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),RR,Capped Fast Bowlers,100
+230,Eshan Malinga,Sri Lanka,Overseas,Capped,Fast Bowler,Current IPL Squad (2027),SRH,Capped Fast Bowlers,100
+266,Mustafizur Rahman,Bangladesh,Overseas,Capped,Fast Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,200
 267,Lockie Ferguson,New Zealand,Overseas,Capped,Bowler,Former IPL / Released,PBKS (Prev),Capped Fast Bowlers,200
 301,Mark Wood,England,Overseas,Capped,Bowler,Former IPL / Released,LSG (Prev),Capped Fast Bowlers,200
 268,Gerald Coetzee,South Africa,Overseas,Capped,Bowler,Former IPL / Released,SRH (Prev),Capped Fast Bowlers,150
@@ -228,10 +228,10 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 302,Gus Atkinson,England,Overseas,Capped,Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,150
 309,Jhye Richardson,Australia,Overseas,Capped,Bowler,Former IPL / Released,DC (Prev),Capped Fast Bowlers,150
 313,Jason Behrendorff,Australia,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Fast Bowlers,150
-318,Nandre Burger,South Africa,Overseas,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,150
-242,Ishant Sharma,India,Indian,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
-243,Umran Malik,India,Indian,Capped,Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,100
-251,Umesh Yadav,India,Indian,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
+318,Nandre Burger,South Africa,Overseas,Capped,Fast Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,150
+242,Ishant Sharma,India,Indian,Capped,Fast Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
+243,Umran Malik,India,Indian,Capped,Fast Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,100
+251,Umesh Yadav,India,Indian,Capped,Fast Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
 278,Luke Wood,England,Overseas,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
 282,Kwena Maphaka,South Africa,Overseas,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,100
 310,Riley Meredith,Australia,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Fast Bowlers,100
@@ -240,18 +240,18 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 324,Obed McCoy,West Indies,Overseas,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,100
 325,Dilshan Madushanka,Sri Lanka,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Fast Bowlers,100
 330,Joshua Little,Ireland,Overseas,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,100
-248,Navdeep Saini,India,Indian,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,75
-249,Shivam Mavi,India,Indian,Capped,Bowler,Former IPL / Released,LSG (Prev),Capped Fast Bowlers,75
-250,Chetan Sakariya,India,Indian,Capped,Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,75
+248,Navdeep Saini,India,Indian,Capped,Fast Bowler,Former IPL / Released,RR (Prev),Capped Fast Bowlers,75
+249,Shivam Mavi,India,Indian,Capped,Fast Bowler,Former IPL / Released,LSG (Prev),Capped Fast Bowlers,75
+250,Chetan Sakariya,India,Indian,Capped,Fast Bowler,Former IPL / Released,KKR (Prev),Capped Fast Bowlers,75
 335,Mohit Sharma,India,Indian,Capped,Bowler,Former IPL / Released,DC (Prev),Capped Fast Bowlers,75
-349,Kuldeep Sen,India,Indian,Capped,Bowler,Former IPL / Released,PBKS (Prev),Capped Fast Bowlers,75
+349,Kuldeep Sen,India,Indian,Capped,Fast Bowler,Former IPL / Released,PBKS (Prev),Capped Fast Bowlers,75
 256,Sandeep Warrier,India,Indian,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,50
 257,Siddarth Kaul,India,Indian,Capped,Bowler,Former IPL / Released,RCB (Prev),Capped Fast Bowlers,50
 258,Varun Aaron,India,Indian,Capped,Bowler,Former IPL / Released,GT (Prev),Capped Fast Bowlers,50
 386,Lance Morris,Australia,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
 393,Saqib Mahmood,England,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
 396,Josh Tongue,England,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
-398,Ottneil Baartman,South Africa,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
+398,Ottneil Baartman,South Africa,Overseas,Capped,Fast Bowler,New / Uncapped,None,Capped Fast Bowlers,100
 406,Ben Sears,New Zealand,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
 414,Jayden Seales,West Indies,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
 426,Taskin Ahmed,Bangladesh,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,100
@@ -262,22 +262,22 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 431,Richard Ngarava,Zimbabwe,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,75
 437,Saurabh Netravalkar,USA,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,50
 438,Ali Khan,USA,Overseas,Capped,Bowler,New / Uncapped,None,Capped Fast Bowlers,50
-4,Noor Ahmad,Afghanistan,Overseas,Capped,Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,200
-205,Ravi Bishnoi,India,Indian,Capped,Bowler,Current IPL Squad (2027),RR,Capped Spin Bowlers,200
-5,Rahul Chahar,India,Indian,Capped,Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,150
-13,Akeal Hosein,West Indies,Overseas,Capped,Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,150
-131,R Sai Kishore,India,Indian,Capped,Bowler,Current IPL Squad (2027),GT,Capped Spin Bowlers,100
-293,Maheesh Theekshana,Sri Lanka,Overseas,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Spin Bowlers,200
-295,Adam Zampa,Australia,Overseas,Capped,Bowler,Former IPL / Released,SRH (Prev),Capped Spin Bowlers,200
-304,Adil Rashid,England,Overseas,Capped,Bowler,Former IPL / Released,SRH (Prev),Capped Spin Bowlers,200
+4,Noor Ahmad,Afghanistan,Overseas,Capped,Spin Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,200
+205,Ravi Bishnoi,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),RR,Capped Spin Bowlers,200
+5,Rahul Chahar,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,150
+13,Akeal Hosein,West Indies,Overseas,Capped,Spin Bowler,Current IPL Squad (2027),CSK,Capped Spin Bowlers,150
+131,R Sai Kishore,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),GT,Capped Spin Bowlers,100
+293,Maheesh Theekshana,Sri Lanka,Overseas,Capped,Spin Bowler,Former IPL / Released,RR (Prev),Capped Spin Bowlers,200
+295,Adam Zampa,Australia,Overseas,Capped,Spin Bowler,Former IPL / Released,SRH (Prev),Capped Spin Bowlers,200
+304,Adil Rashid,England,Overseas,Capped,Spin Bowler,Former IPL / Released,SRH (Prev),Capped Spin Bowlers,200
 272,Mujeeb Ur Rahman,Afghanistan,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,150
 317,Tabraiz Shamsi,South Africa,Overseas,Capped,Bowler,Former IPL / Released,RR (Prev),Capped Spin Bowlers,150
-273,Allah Ghazanfar,Afghanistan,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,100
-274,Keshav Maharaj,South Africa,Overseas,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,100
+273,Allah Ghazanfar,Afghanistan,Overseas,Capped,Spin Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,100
+274,Keshav Maharaj,South Africa,Overseas,Capped,Spin Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,100
 252,Piyush Chawla,India,Indian,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,75
 253,Karn Sharma,India,Indian,Capped,Bowler,Former IPL / Released,MI (Prev),Capped Spin Bowlers,75
 326,Vijayakanth Viyaskanth,Sri Lanka,Overseas,Capped,Bowler,Former IPL / Released,SRH (Prev),Capped Spin Bowlers,75
-350,Mayank Markande,India,Indian,Capped,Bowler,Former IPL / Released,KKR (Prev),Capped Spin Bowlers,75
+350,Mayank Markande,India,Indian,Capped,Spin Bowler,Former IPL / Released,KKR (Prev),Capped Spin Bowlers,75
 376,Sandeep Lamichhane,Nepal,Overseas,Capped,Bowler,Former IPL / Released,DC (Prev),Capped Spin Bowlers,50
 413,Gudakesh Motie,West Indies,Overseas,Capped,Bowler,New / Uncapped,None,Capped Spin Bowlers,100
 427,Rishad Hossain,Bangladesh,Overseas,Capped,Bowler,New / Uncapped,None,Capped Spin Bowlers,100
@@ -295,7 +295,7 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 115,Sameer Rizvi,India,Indian,Uncapped,Batter,Current IPL Squad (2027),DC,Uncapped IPL Batsmen,40
 162,Abdul Samad,India,Indian,Uncapped,Batter,Current IPL Squad (2027),LSG,Uncapped IPL Batsmen,40
 188,Priyansh Arya,India,Indian,Uncapped,Batter,Current IPL Squad (2027),PBKS,Uncapped IPL Batsmen,40
-212,Vaibhav Sooryavanshi,India,Indian,Uncapped,Batter,Current IPL Squad (2027),RR,Uncapped IPL Batsmen,40
+212,Vaibhav Sooryavanshi,India,Indian,Capped,Batter,Current IPL Squad (2027),RR,Capped Batsmen,200
 236,Abhinav Manohar,India,Indian,Uncapped,Batter,Current IPL Squad (2027),SRH,Uncapped IPL Batsmen,40
 18,Ayush Mhatre,India,Indian,Uncapped,Batter,Current IPL Squad (2027),CSK,Uncapped IPL Batsmen,30
 46,Rahul Kumar,India,Indian,Uncapped,Batter,Current IPL Squad (2027),MI,Uncapped IPL Batsmen,30
@@ -339,9 +339,9 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 373,Luvnith Sisodia,India,Indian,Uncapped,Wicket-Keeper,Former IPL / Released,KKR (Prev),Uncapped IPL Wicketkeepers,30
 113,Paul Walter,England,Overseas,Uncapped,All-Rounder,Current IPL Squad (2027),DC,Uncapped IPL All-Rounders,75
 210,James Coles,England,Overseas,Uncapped,All-Rounder,Current IPL Squad (2027),RR,Uncapped IPL All-Rounders,75
-40,Naman Dhir,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),MI,Uncapped IPL All-Rounders,50
+40,Naman Dhir,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),MI,Capped All-Rounders,200
 140,Rahul Tewatia,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),GT,Uncapped IPL All-Rounders,50
-16,Anshul Kamboj,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),CSK,Uncapped IPL All-Rounders,40
+16,Anshul Kamboj,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),CSK,Capped All-Rounders,150
 189,Harpreet Brar,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),PBKS,Uncapped IPL All-Rounders,40
 23,Samant Jakhar,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),CSK,Uncapped IPL All-Rounders,30
 24,Prashant Veer,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),CSK,Uncapped IPL All-Rounders,30
@@ -359,7 +359,7 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 119,Madhav Tiwari,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),DC,Uncapped IPL All-Rounders,30
 121,Sukhdeep Singh Bajwa,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),DC,Uncapped IPL All-Rounders,30
 124,Vivek Shelar,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),DC,Uncapped IPL All-Rounders,30
-142,Suryansh Shedge,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),GT,Uncapped IPL All-Rounders,30
+142,Suryansh Shedge,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),GT,Capped All-Rounders,150
 147,Nishant Sindhu,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),GT,Uncapped IPL All-Rounders,30
 149,Md Kounain Quraishi,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),GT,Uncapped IPL All-Rounders,30
 165,Siddharth Joon,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),LSG,Uncapped IPL All-Rounders,30
@@ -369,7 +369,7 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 198,Nikhil Chaudhary,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),PBKS,Uncapped IPL All-Rounders,30
 199,Aman Khan,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),PBKS,Uncapped IPL All-Rounders,30
 234,Bailapudi Yeswanth,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),SRH,Uncapped IPL All-Rounders,30
-235,Harsh Dubey,India,Indian,Uncapped,All-Rounder,Current IPL Squad (2027),SRH,Uncapped IPL All-Rounders,30
+235,Harsh Dubey,India,Indian,Capped,All-Rounder,Current IPL Squad (2027),SRH,Capped All-Rounders,150
 338,Mahipal Lomror,India,Indian,Uncapped,All-Rounder,Former IPL / Released,GT (Prev),Uncapped IPL All-Rounders,40
 340,Swapnil Singh,India,Indian,Uncapped,All-Rounder,Former IPL / Released,RCB (Prev),Uncapped IPL All-Rounders,40
 361,Tanush Kotian,India,Indian,Uncapped,All-Rounder,Former IPL / Released,RR (Prev),Uncapped IPL All-Rounders,40
@@ -390,46 +390,46 @@ Player_ID,Player_Name,Country,Origin,Status,Role,IPL_Experience,IPL_Franchise,Au
 378,Akash Vashisht,India,Indian,Uncapped,All-Rounder,Former IPL / Released,RR (Prev),Uncapped IPL All-Rounders,30
 380,Satwik Deswal,India,Indian,Uncapped,All-Rounder,Former IPL / Released,RCB (Prev),Uncapped IPL All-Rounders,30
 383,Macneil Noronha,India,Indian,Uncapped,All-Rounder,Former IPL / Released,CSK (Prev),Uncapped IPL All-Rounders,30
-66,Yash Dayal,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,50
-20,Shreyas Gopal,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Bowlers,40
-21,Mukesh Choudhary,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Bowlers,40
-67,Suyash Sharma,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,40
-68,Rasikh Dar,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,40
-92,Vaibhav Arora,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Bowlers,40
-163,Mohsin Khan,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,40
-190,Vijaykumar Vyshak,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Bowlers,40
-191,Yash Thakur,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Bowlers,40
-211,JJ Basson,South Africa,Overseas,Uncapped,Bowler,Current IPL Squad (2027),RR,Uncapped IPL Bowlers,40
-213,Manimaran Siddharth,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RR,Uncapped IPL Bowlers,40
-237,Simarjeet Singh,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),SRH,Uncapped IPL Bowlers,40
-22,Gurjapneet Singh,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Bowlers,30
-42,Ashwani Kumar,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),MI,Uncapped IPL Bowlers,30
-44,Raghu Sharma,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),MI,Uncapped IPL Bowlers,30
-45,Jhathavedh Subramanyan,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),MI,Uncapped IPL Bowlers,30
-49,Kartik Yadav,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),MI,Uncapped IPL Bowlers,30
-50,Navpreet Singh,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),MI,Uncapped IPL Bowlers,30
-71,Abhinandan Singh,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,30
-74,Pratyush Kumar,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,30
-75,Badal Rawat,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Bowlers,30
-94,Kartik Tyagi,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Bowlers,30
-95,Prashant Solanki,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Bowlers,30
-96,Yudhvir Singh Charak,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Bowlers,30
-97,Saurabh Dubey,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Bowlers,30
-116,Vipraj Nigam,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),DC,Uncapped IPL Bowlers,30
-117,Zeeshan Ansari,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),DC,Uncapped IPL Bowlers,30
-118,Auqib Nabi,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),DC,Uncapped IPL Bowlers,30
-141,Arshad Khan,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),GT,Uncapped IPL Bowlers,30
-143,Ashok Sharma,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),GT,Uncapped IPL Bowlers,30
-146,Manav Suthar,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),GT,Uncapped IPL Bowlers,30
-164,Digvesh Singh Rathi,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,30
-167,Raj Limbani,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,30
-168,Akash Singh,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,30
-170,Prince Yadav,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,30
-173,Emanjot Singh Chahal,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Bowlers,30
-195,Gurnoor Singh Brar,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Bowlers,30
-197,Kartik Chadha,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Bowlers,30
-218,Brijesh Sharma,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RR,Uncapped IPL Bowlers,30
-219,Vikalp Tiwari,India,Indian,Uncapped,Bowler,Current IPL Squad (2027),RR,Uncapped IPL Bowlers,30
+66,Yash Dayal,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Fast Bowlers,50
+20,Shreyas Gopal,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Spin Bowlers,40
+21,Mukesh Choudhary,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Fast Bowlers,40
+67,Suyash Sharma,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Spin Bowlers,40
+68,Rasikh Dar,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Fast Bowlers,40
+92,Vaibhav Arora,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Fast Bowlers,40
+163,Mohsin Khan,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Fast Bowlers,40
+190,Vijaykumar Vyshak,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Fast Bowlers,40
+191,Yash Thakur,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Fast Bowlers,40
+211,JJ Basson,South Africa,Overseas,Uncapped,Fast Bowler,Current IPL Squad (2027),RR,Uncapped IPL Fast Bowlers,40
+213,Manimaran Siddharth,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),RR,Uncapped IPL Spin Bowlers,40
+237,Simarjeet Singh,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),SRH,Uncapped IPL Fast Bowlers,40
+22,Gurjapneet Singh,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),CSK,Uncapped IPL Fast Bowlers,30
+42,Ashwani Kumar,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),MI,Uncapped IPL Fast Bowlers,30
+44,Raghu Sharma,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),MI,Uncapped IPL Spin Bowlers,30
+45,Jhathavedh Subramanyan,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),MI,Uncapped IPL Spin Bowlers,30
+49,Kartik Yadav,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),MI,Uncapped IPL Spin Bowlers,30
+50,Navpreet Singh,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),MI,Uncapped IPL Fast Bowlers,30
+71,Abhinandan Singh,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Fast Bowlers,30
+74,Pratyush Kumar,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Fast Bowlers,30
+75,Badal Rawat,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),RCB,Uncapped IPL Spin Bowlers,30
+94,Kartik Tyagi,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Fast Bowlers,30
+95,Prashant Solanki,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Spin Bowlers,30
+96,Yudhvir Singh Charak,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Fast Bowlers,30
+97,Saurabh Dubey,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),KKR,Uncapped IPL Fast Bowlers,30
+116,Vipraj Nigam,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),DC,Uncapped IPL Spin Bowlers,30
+117,Zeeshan Ansari,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),DC,Uncapped IPL Spin Bowlers,30
+118,Auqib Nabi,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),DC,Capped Fast Bowlers,75
+141,Arshad Khan,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),GT,Uncapped IPL Fast Bowlers,30
+143,Ashok Sharma,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),GT,Uncapped IPL Fast Bowlers,30
+146,Manav Suthar,India,Indian,Capped,Spin Bowler,Current IPL Squad (2027),GT,Capped Spin Bowlers,100
+164,Digvesh Singh Rathi,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Spin Bowlers,30
+167,Raj Limbani,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Fast Bowlers,30
+168,Akash Singh,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Fast Bowlers,30
+170,Prince Yadav,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),LSG,Capped Fast Bowlers,100
+173,Emanjot Singh Chahal,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),LSG,Uncapped IPL Spin Bowlers,30
+195,Gurnoor Singh Brar,India,Indian,Capped,Fast Bowler,Current IPL Squad (2027),PBKS,Capped Fast Bowlers,100
+197,Kartik Chadha,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),PBKS,Uncapped IPL Spin Bowlers,30
+218,Brijesh Sharma,India,Indian,Uncapped,Fast Bowler,Current IPL Squad (2027),RR,Uncapped IPL Fast Bowlers,30
+219,Vikalp Tiwari,India,Indian,Uncapped,Spin Bowler,Current IPL Squad (2027),RR,Uncapped IPL Spin Bowlers,30
 334,Akash Madhwal,India,Indian,Uncapped,Bowler,Former IPL / Released,CSK (Prev),Uncapped IPL Bowlers,40
 342,Himanshu Sharma,India,Indian,Uncapped,Bowler,Former IPL / Released,RCB (Prev),Uncapped IPL Bowlers,30
 343,Rajan Kumar,India,Indian,Uncapped,Bowler,Former IPL / Released,RCB (Prev),Uncapped IPL Bowlers,30

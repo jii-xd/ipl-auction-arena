@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Gavel, Plus, Search, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, FastForward, Gavel, Plus, Search, Trash2 } from 'lucide-react';
 import { StatusBadge } from '../../components/Brand.jsx';
 import { PlayerProfileModal } from '../../components/PlayerProfileModal.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -128,6 +128,19 @@ export function AuctionPoolPage() {
     }
   };
 
+  const skipCurrentPool = async () => {
+    setBusy(true);
+    try {
+      const { data } = await api.post(`/rooms/${id}/pool/skip-set`);
+      notify(`Skipped "${data.skippedSet}" → Moved to "${data.nextSet}"`);
+      await refresh();
+    } catch (err) {
+      notify(getErrorMessage(err, 'Could not skip pool'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -141,17 +154,29 @@ export function AuctionPoolPage() {
         </div>
 
         {isOrganizer && (
-          <form onSubmit={addAuctionSet} className="flex items-center gap-2">
-            <input
-              value={newSetName}
-              onChange={(e) => setNewSetName(e.target.value)}
-              placeholder="New auction set name…"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-            />
-            <button type="submit" disabled={busy} className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 inline-flex items-center gap-1">
-              <Plus size={14} /> Add Set
-            </button>
-          </form>
+          <div className="flex flex-wrap items-center gap-2">
+            {room?.status === 'main' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={skipCurrentPool}
+                className="rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 inline-flex items-center gap-1.5"
+              >
+                <FastForward size={14} /> Skip Current Set → Next Pool
+              </button>
+            )}
+            <form onSubmit={addAuctionSet} className="flex items-center gap-2">
+              <input
+                value={newSetName}
+                onChange={(e) => setNewSetName(e.target.value)}
+                placeholder="New auction set name…"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              />
+              <button type="submit" disabled={busy} className="rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 inline-flex items-center gap-1">
+                <Plus size={14} /> Add Set
+              </button>
+            </form>
+          </div>
         )}
       </div>
 

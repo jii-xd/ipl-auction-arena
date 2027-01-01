@@ -1241,3 +1241,124 @@ test('organizer can move current auction pool to unsold/recall pool, pick recall
   assert.equal(goodNom.status, 200);
   assert.equal(String(goodNom.data.entry._id), String(chosenTwo[0]));
 });
+
+test('updated Master Player DB roles/sets load cleanly, organizer can skip pool, and interactive 3-stage RTM workflow completes both Yes and No paths', async () => {
+  const orgRes = await req('/auth/guest', { method: 'POST', body: { name: 'RTMFlowOrg', role: 'organizer' } });
+  const cskRes = await req('/auth/guest', { method: 'POST', body: { name: 'CSKManager' } });
+  const miRes = await req('/auth/guest', { method: 'POST', body: { name: 'MIManager' } });
+  const orgToken = orgRes.data.token;
+  const cskToken = cskRes.data.token;
+  const miToken = miRes.data.token;
+
+  const roomRes = await req('/rooms', {
+    method: 'POST',
+    token: orgToken,
+    body: {
+      name: 'V2 RTM & Skip Room',
+      isPublic: true,
+      seedStandardTeams: true,
+      seedSamplePlayers: true,
+      rules: { auctioneerMode: 'manual' }
+    }
+  });
+  const room = roomRes.data;
+  await req('/rooms/join', { method: 'POST', token: cskToken, body: { code: room.code } });
+  await req('/rooms/join', { method: 'POST', token: miToken, body: { code: room.code } });
+
+  let snap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  // Verify v2 Master Player DB updates (Bumrah -> Fast bowler, Noor Ahmad -> Spinner, Uncapped IPL Spin Bowlers set)
+  const bumrah = snap.players.find((p) => p.name === 'Jasprit Bumrah');
+  const noor = snap.players.find((p) => p.name === 'Noor Ahmad');
+  const gopal = snap.players.find((p) => p.name === 'Shreyas Gopal');
+  assert.equal(bumrah.role, 'Fast bowler');
+  assert.equal(noor.role, 'Spinner');
+  assert.equal(gopal.set, 'Uncapped IPL Spin Bowlers');
+
+  const csk = snap.franchises.find((f) => f.shortName === 'CSK');
+  const mi = snap.franchises.find((f) => f.shortName === 'MI');
+  await req(`/rooms/${room._id}/franchises/${csk._id}/claim`, { method: 'POST', token: cskToken });
+  await req(`/rooms/${room._id}/franchises/${mi._id}/claim`, { method: 'POST', token: miToken });
+  await req(`/rooms/${room._id}/retention/lock`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${room._id}/transitions/main`, { method: 'POST', token: orgToken });
+
+  // Skip first set ('Marquee Players') -> rotates it to back, moving to 'Capped Batsmen'
+  const skipRes = await req(`/rooms/${room._id}/pool/skip-set`, { method: 'POST', token: orgToken });
+  assert.equal(skipRes.status, 200);
+  assert.equal(skipRes.data.skippedSet, 'Marquee Players');
+  assert.equal(skipRes.data.nextSet, 'Capped Batsmen');
+
+  snap = (await req(`/rooms/${room._id}`, { token: orgToken })).data;
+  const cskPlayers = snap.players.filter((p) => p.previousFranchise === 'CSK' && p.status === 'available');
+  assert.ok(cskPlayers.length >= 2);
+  const lot1 = cskPlayers[0];
+  const lot2 = cskPlayers[1];
+
+  // Path A: MI wins lot1 -> triggers 5s rtm_offer -> CSK uses RTM -> hikes +1 Cr -> MI answers YES -> sold to MI at hiked price (CSK keeps RTM card!)
+  await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: lot1._id } });
+  await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${room._id}/bids`, {
+    method: 'POST',
+    token: miToken,
+    body: { playerId: lot1.playerId, amount: lot1.basePrice, requestId: crypto.randomUUID() }
+  });
+
+  const settle1 = await req(`/rooms/${room._id}/auction/settle`, {
+    method: 'POST',
+    token: orgToken,
+    body: { outcome: 'sold' }
+  });
+  assert.equal(settle1.status, 200);
+  assert.equal(settle1.data.pendingRtm, true);
+  assert.equal(settle1.data.rtmState, 'rtm_offer');
+
+  const rtmOffer1 = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: cskToken,
+    body: { action: 'offer', useRtm: true }
+  });
+  assert.equal(rtmOffer1.status, 200);
+  assert.equal(rtmOffer1.data.rtmState, 'rtm_hike');
+
+  const hikedPrice1 = lot1.basePrice + 1 * CRORE;
+  const rtmHike1 = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: cskToken,
+    body: { action: 'hike', amount: hikedPrice1 }
+  });
+  assert.equal(rtmHike1.status, 200);
+  assert.equal(rtmHike1.data.rtmState, 'rtm_confirm');
+  assert.equal(rtmHike1.data.auction.rtm.hikeAmount, hikedPrice1);
+
+  const rtmConfirmYes = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: miToken,
+    body: { action: 'confirm', accept: true }
+  });
+  assert.equal(rtmConfirmYes.status, 200);
+  assert.equal(rtmConfirmYes.data.settled.outcome, 'sold');
+  assert.equal(rtmConfirmYes.data.settled.franchise.shortName, 'MI');
+  assert.equal(rtmConfirmYes.data.settled.price, hikedPrice1);
+
+  // Path B: MI wins lot2 -> CSK uses RTM -> hikes +50L -> MI answers NO -> sold to CSK via RTM (consumes 1 RTM card!)
+  await req(`/rooms/${room._id}/nominate`, { method: 'POST', token: orgToken, body: { poolEntryId: lot2._id } });
+  await req(`/rooms/${room._id}/auction/start`, { method: 'POST', token: orgToken });
+  await req(`/rooms/${room._id}/bids`, {
+    method: 'POST',
+    token: miToken,
+    body: { playerId: lot2.playerId, amount: lot2.basePrice, requestId: crypto.randomUUID() }
+  });
+  await req(`/rooms/${room._id}/auction/settle`, { method: 'POST', token: orgToken, body: { outcome: 'sold' } });
+  await req(`/rooms/${room._id}/auction/rtm-respond`, { method: 'POST', token: cskToken, body: { action: 'offer', useRtm: true } });
+  const hikedPrice2 = lot2.basePrice + 50 * LAKH;
+  await req(`/rooms/${room._id}/auction/rtm-respond`, { method: 'POST', token: cskToken, body: { action: 'hike', amount: hikedPrice2 } });
+  const rtmConfirmNo = await req(`/rooms/${room._id}/auction/rtm-respond`, {
+    method: 'POST',
+    token: miToken,
+    body: { action: 'confirm', accept: false }
+  });
+  assert.equal(rtmConfirmNo.status, 200);
+  assert.equal(rtmConfirmNo.data.settled.outcome, 'sold');
+  assert.equal(rtmConfirmNo.data.settled.rtm, true);
+  assert.equal(rtmConfirmNo.data.settled.franchise.shortName, 'CSK');
+  assert.equal(rtmConfirmNo.data.settled.price, hikedPrice2);
+});

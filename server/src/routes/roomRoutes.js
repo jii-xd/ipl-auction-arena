@@ -10,9 +10,11 @@ import {
   executeRTM,
   nominatePlayer,
   pauseAuction,
+  respondToRtm,
   resumeAuction,
   scheduleAutoNextPlayer,
   settleCurrentPlayer,
+  skipCurrentSet,
   startAuction
 } from '../services/auctionService.js';
 import { getRoomActivity, recordAudit } from '../services/auditService.js';
@@ -65,6 +67,7 @@ import {
   proposeTradeSchema,
   reorderPoolSchema,
   roomRulesPatchSchema,
+  rtmRespondSchema,
   runEvaluationSchema,
   settleSchema,
   submitRetentionSchema,
@@ -317,6 +320,21 @@ export function createRoomRouter(emitter) {
     })
   );
 
+  router.post(
+    '/:id/pool/skip-set',
+    authenticate,
+    requireRoomAccess,
+    requireOrganizer,
+    asyncRoute(async (req, res) => {
+      const result = await skipCurrentSet(req.room._id, req.user._id);
+      if (req.room.rules?.auctioneerMode === 'auto' && req.room.status === 'main') {
+        await autoPickAndStartNextPlayer(req.room._id, req.user._id);
+      }
+      notifyRoom(req.room._id, 'pool:set-skipped', result);
+      res.json(result);
+    })
+  );
+
   // Retention workflow
   router.post(
     '/:id/retention/load-squads',
@@ -495,12 +513,50 @@ export function createRoomRouter(emitter) {
     asyncRoute(async (req, res) => {
       const input = settleSchema.parse(req.body);
       const result = await settleCurrentPlayer(req.room._id, req.user._id, input);
+      if (result?.pendingRtm) {
+        notifyRoom(
+          req.room._id,
+          'auction:rtm-state',
+          { auction: result.auction, serverNow: Date.now() },
+          { fullSync: false }
+        );
+        return res.json(result);
+      }
       notifyRoom(req.room._id, 'auction:settled', result, { fullSync: false });
       if (req.room.rules?.auctioneerMode === 'auto') {
         const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
         if (!autoCheck.autoEnded) {
           scheduleAutoNextPlayer(req.room._id, emitter, 1500);
         }
+      }
+      res.json(result);
+    })
+  );
+
+  router.post(
+    '/:id/auction/rtm-respond',
+    authenticate,
+    requireRoomAccess,
+    asyncRoute(async (req, res) => {
+      const input = rtmRespondSchema.parse(req.body);
+      const team = await Franchise.findOne({ room: req.room._id, owner: req.user._id }).select('_id').lean();
+      const result = await respondToRtm(req.room._id, req.user, team?._id || null, input);
+
+      if (result?.settled) {
+        notifyRoom(req.room._id, 'auction:settled', result.settled, { fullSync: false });
+        if (req.room.rules?.auctioneerMode === 'auto') {
+          const autoCheck = await checkAndAutoCompleteIfSquadsFull(req.room._id, emitter);
+          if (!autoCheck.autoEnded) {
+            scheduleAutoNextPlayer(req.room._id, emitter, 1500);
+          }
+        }
+      } else if (result?.auction) {
+        notifyRoom(
+          req.room._id,
+          'auction:rtm-state',
+          { auction: result.auction, serverNow: Date.now() },
+          { fullSync: false }
+        );
       }
       res.json(result);
     })

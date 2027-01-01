@@ -24,13 +24,9 @@ function mapRole(rawRole, auctionSet = '') {
   const s = String(auctionSet || '').trim().toLowerCase();
   if (r.includes('wicket')) return 'Wicketkeeper';
   if (r.includes('all')) return 'All-rounder';
-  if (r === 'bowler' || r.includes('bowl')) {
-    if (s.includes('fast')) return 'Fast bowler';
-    if (s.includes('spin')) return 'Spinner';
-    return 'Bowler';
-  }
-  if (r.includes('fast')) return 'Fast bowler';
-  if (r.includes('spin')) return 'Spinner';
+  if (r.includes('fast') || s.includes('fast')) return 'Fast bowler';
+  if (r.includes('spin') || s.includes('spin')) return 'Spinner';
+  if (r === 'bowler' || r.includes('bowl')) return 'Bowler';
   return 'Batter';
 }
 
@@ -85,4 +81,40 @@ export function getSamplePlayers500() {
   });
 
   return cachedPlayers;
+}
+
+export async function syncMasterPlayersCatalog(PlayerModel) {
+  const allPlayers = getSamplePlayers500();
+  if (!allPlayers.length) return;
+  await PlayerModel.bulkWrite(
+    allPlayers.map((p) => ({
+      updateOne: {
+        filter: { name: p.name },
+        update: {
+          $set: {
+            nationality: p.nationality,
+            overseas: p.overseas,
+            role: p.role,
+            capped: p.capped,
+            defaultBasePrice: p.defaultBasePrice,
+            previousFranchise: p.previousFranchise,
+            iplExperience: p.iplExperience,
+            isCurrentSquad: p.isCurrentSquad,
+            defaultSet: p.defaultSet,
+            bowlingStyle: p.bowlingStyle,
+            skillset: p.skillset,
+            externalId: p.externalId
+          },
+          $setOnInsert: {
+            name: p.name,
+            battingStyle: p.battingStyle,
+            stats: p.stats,
+            statsSource: p.statsSource,
+            sampleStats: p.sampleStats
+          }
+        },
+        upsert: true
+      }
+    }))
+  );
 }

@@ -208,6 +208,13 @@ export const submitXISchema = z.object({
   wicketkeeper: z.string()
 });
 
+export const rtmRespondSchema = z.object({
+  action: z.enum(['offer', 'hike', 'confirm']),
+  useRtm: z.boolean().optional(),
+  amount: z.number().int().positive().optional(),
+  accept: z.boolean().optional()
+});
+
 export const runEvaluationSchema = z.object({
   scope: z.enum(['all', 'franchise']).default('all'),
   target: z.enum(['squad', 'playing_xi']).default('squad'),

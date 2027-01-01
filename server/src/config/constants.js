@@ -22,6 +22,8 @@ export const DEFAULT_AUCTION_SETS = [
   'Uncapped IPL Batsmen',
   'Uncapped IPL Wicketkeepers',
   'Uncapped IPL All-Rounders',
+  'Uncapped IPL Fast Bowlers',
+  'Uncapped IPL Spin Bowlers',
   'Uncapped IPL Bowlers',
   'New Uncapped Batsmen',
   'New Uncapped Wicketkeepers',

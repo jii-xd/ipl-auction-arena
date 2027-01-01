@@ -127,6 +127,24 @@ export function RoomProvider({ roomId, children }) {
     });
   }, []);
 
+  const applyRtmStateDelta = useCallback((payload) => {
+    const nextAuction = payload?.auction;
+    if (!nextAuction) return;
+    setSnapshot((prev) => {
+      if (!prev?.room) return prev;
+      return {
+        ...prev,
+        room: {
+          ...prev.room,
+          auction: {
+            ...prev.room.auction,
+            ...nextAuction
+          }
+        }
+      };
+    });
+  }, []);
+
   const applyNominatedDelta = useCallback((payload) => {
     const nextAuction = payload?.auction;
     if (!nextAuction) return;
@@ -329,6 +347,10 @@ export function RoomProvider({ roomId, children }) {
       applyAuctionStateDelta(payload);
     });
 
+    socket.on('auction:rtm-state', (payload) => {
+      applyRtmStateDelta(payload);
+    });
+
     socket.on('auction:nominated', (payload) => {
       if (payload?.auction) {
         applyNominatedDelta(payload);
@@ -389,10 +411,57 @@ export function RoomProvider({ roomId, children }) {
     applySnapshot,
     applyBidDelta,
     applyAuctionStateDelta,
+    applyRtmStateDelta,
     applyNominatedDelta,
     applySettledDelta,
     notify
   ]);
+
+  const submitRtmResponse = useCallback(
+    async ({ action, useRtm, amount, accept }) => {
+      const socket = socketRef.current;
+      if (socket && socket.connected) {
+        const res = await new Promise((resolve) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              resolve({ fallback: true });
+            }
+          }, 2500);
+          socket.emit('rtm:respond', { roomId, action, useRtm, amount, accept }, (ack) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(ack || { ok: false, error: 'RTM action failed' });
+            }
+          });
+        });
+
+        if (!res?.fallback) {
+          if (!res?.ok) {
+            const err = new Error(res?.error || 'RTM action failed');
+            err.response = { data: { error: res?.error || 'RTM action failed' } };
+            throw err;
+          }
+          if (res.data?.auction) applyRtmStateDelta({ auction: res.data.auction });
+          if (res.data?.settled) applySettledDelta(res.data.settled);
+          return res.data;
+        }
+      }
+
+      const { data } = await api.post(`/rooms/${roomId}/auction/rtm-respond`, {
+        action,
+        useRtm,
+        amount,
+        accept
+      });
+      if (data?.auction) applyRtmStateDelta({ auction: data.auction });
+      if (data?.settled) applySettledDelta(data.settled);
+      return data;
+    },
+    [roomId, applyRtmStateDelta, applySettledDelta]
+  );
 
   const submitBid = useCallback(
     async ({ playerId, poolEntryId, amount, quick = false, requestId }) => {
@@ -478,8 +547,10 @@ export function RoomProvider({ roomId, children }) {
         needsIdentity: !ready,
         completeIdentityJoin,
         submitBid,
+        submitRtmResponse,
         applyBidDelta,
         applyAuctionStateDelta,
+        applyRtmStateDelta,
         applyNominatedDelta,
         applySettledDelta,
         refresh

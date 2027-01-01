@@ -1,12 +1,6 @@
 import crypto from 'node:crypto';
-import {
-  DEFAULT_AUCTION_SETS,
-  DEFAULT_QUICK_BIDS,
-  DEFAULT_RETENTION_SLABS_2025,
-  DEFAULT_ROOM_RULES,
-  DEFAULT_XI_CONSTRAINTS
-} from '../config/constants.js';
-import { getSamplePlayers500, STANDARD_IPL_TEAMS } from '../config/samplePlayers.js';
+import { DEFAULT_AUCTION_SETS, DEFAULT_QUICK_BIDS, DEFAULT_RETENTION_SLABS_2025, DEFAULT_ROOM_RULES, DEFAULT_XI_CONSTRAINTS } from '../config/constants.js';
+import { getSamplePlayers500, STANDARD_IPL_TEAMS, syncMasterPlayersCatalog } from '../config/samplePlayers.js';
 import {
   AuctionPool,
   AuctionRoom,
@@ -192,17 +186,10 @@ export async function createRoom({
   }
 
   if (seedSamplePlayers) {
+    await syncMasterPlayersCatalog(Player);
     const allPlayers = getSamplePlayers500();
-    const existingMasters = await Player.find({ name: { $in: allPlayers.map((p) => p.name) } }).lean();
-    const masterByName = new Map(existingMasters.map((m) => [m.name, m]));
-
-    const toInsertMasters = allPlayers.filter((p) => !masterByName.has(p.name));
-    if (toInsertMasters.length) {
-      const inserted = await Player.insertMany(
-        toInsertMasters.map((p) => ({ ...p, createdBy: organizerId }))
-      );
-      for (const m of inserted) masterByName.set(m.name, m);
-    }
+    const masterDocs = await Player.find({ name: { $in: allPlayers.map((p) => p.name) } }).lean();
+    const masterByName = new Map(masterDocs.map((m) => [m.name, m]));
 
     const poolDocs = allPlayers.map((p, idx) => {
       const master = masterByName.get(p.name);
@@ -650,6 +637,8 @@ export async function getSharedRoomSnapshot(roomId) {
     .populate('auction.player')
     .populate('auction.poolEntry')
     .populate('auction.leader', 'name shortName color logo')
+    .populate('auction.rtm.rtmFranchise', 'name shortName color logo')
+    .populate('auction.rtm.winningFranchise', 'name shortName color logo')
     .lean();
 
   if (!room) throw fail('Room not found', 404);

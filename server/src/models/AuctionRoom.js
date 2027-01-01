@@ -71,11 +71,21 @@ const auctionRoomSchema = new Schema(
     auction: {
       sessionId: { type: Schema.Types.ObjectId, ref: 'AuctionSession', default: null },
       round: { type: String, enum: ['main', 'recall'], default: 'main' },
-      state: { type: String, enum: ['idle', 'live', 'paused'], default: 'idle' },
+      state: {
+        type: String,
+        enum: ['idle', 'live', 'paused', 'rtm_offer', 'rtm_hike', 'rtm_confirm'],
+        default: 'idle'
+      },
       poolEntry: { type: Schema.Types.ObjectId, ref: 'AuctionPool', default: null },
       player: { type: Schema.Types.ObjectId, ref: 'Player', default: null },
       price: { type: Number, default: 0 },
       leader: { type: Schema.Types.ObjectId, ref: 'Franchise', default: null },
+      rtm: {
+        rtmFranchise: { type: Schema.Types.ObjectId, ref: 'Franchise', default: null },
+        winningFranchise: { type: Schema.Types.ObjectId, ref: 'Franchise', default: null },
+        initialPrice: { type: Number, default: 0 },
+        hikeAmount: { type: Number, default: 0 }
+      },
       bids: [
         {
           franchise: { type: Schema.Types.ObjectId, ref: 'Franchise' },

@@ -84,6 +84,36 @@ export function playBidSfx(dedupeKey = null) {
 }
 
 /**
+ * Urgent alert beep for final 5..1 seconds when a player has no bids (about to go UNSOLD).
+ */
+export function playCountdownBeepSfx(dedupeKey = null, secondLeft = 5) {
+  if (isSfxMuted() || !rememberSoundKey(dedupeKey)) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const isFinal = secondLeft <= 1;
+  playTone(ctx, {
+    freq: isFinal ? 1120 : 860,
+    endFreq: isFinal ? 980 : 820,
+    type: 'square',
+    startOffset: 0,
+    duration: isFinal ? 0.16 : 0.09,
+    gain: isFinal ? 0.14 : 0.1
+  });
+}
+
+/**
+ * Distinct glowing radar chime when the 5-second "DO YOU WANT TO USE RTM?" prompt starts.
+ */
+export function playRtmPromptSfx(dedupeKey = null) {
+  if (isSfxMuted() || !rememberSoundKey(dedupeKey)) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  playTone(ctx, { freq: 740, type: 'sine', startOffset: 0, duration: 0.1, gain: 0.16 });
+  playTone(ctx, { freq: 988, type: 'sine', startOffset: 0.09, duration: 0.1, gain: 0.16 });
+  playTone(ctx, { freq: 1318, type: 'triangle', startOffset: 0.18, duration: 0.2, gain: 0.18 });
+}
+
+/**
  * Celebratory gavel strike + ascending gold triad when a player is SOLD.
  */
 export function playSoldSfx(dedupeKey = null) {

@@ -1,8 +1,9 @@
 import { AuctionRoom, Franchise } from '../models/index.js';
 import { verifyToken } from '../middleware/auth.js';
-import { acceptBid } from '../services/auctionService.js';
+import { acceptBid, respondToRtm, scheduleAutoNextPlayer } from '../services/auctionService.js';
+import { checkAndAutoCompleteIfSquadsFull } from '../services/phaseService.js';
 import { getRoomSnapshot, getSharedRoomSnapshot, personalizeSnapshot } from '../services/roomService.js';
-import { bidSchema } from '../validators/schemas.js';
+import { bidSchema, rtmRespondSchema } from '../validators/schemas.js';
 
 export function attachSocketHandlers(io) {
   const inflightShared = new Map();
@@ -108,6 +109,53 @@ export function attachSocketHandlers(io) {
       } catch (err) {
         if (typeof ack === 'function') {
           ack({ ok: false, error: err?.message || 'Bid rejected', code: err?.code });
+        }
+      }
+    });
+
+    socket.on('rtm:respond', async (payload, ack) => {
+      try {
+        const roomId = payload?.roomId;
+        if (!roomId || !socket.rooms.has(String(roomId))) {
+          return typeof ack === 'function' ? ack({ ok: false, error: 'Join room first' }) : undefined;
+        }
+        const input = rtmRespondSchema.parse(payload);
+        const team = await Franchise.findOne({ room: roomId, owner: socket.userId }).select('_id').lean();
+        const result = await respondToRtm(
+          roomId,
+          { _id: socket.userId, role: socket.userRole },
+          team?._id || null,
+          input
+        );
+
+        if (result?.settled) {
+          const roomEmitter = {
+            emitRoomState(id, ev, data, opts = { fullSync: true }) {
+              if (data) io.to(String(id)).emit(ev, data);
+              if (opts?.fullSync) io.to(String(id)).emit('state:dirty', { roomId: String(id), event: ev });
+            }
+          };
+          io.to(String(roomId)).emit('auction:settled', result.settled);
+          const rm = await AuctionRoom.findById(roomId).select('rules.auctioneerMode').lean();
+          if (rm?.rules?.auctioneerMode === 'auto') {
+            const autoCheck = await checkAndAutoCompleteIfSquadsFull(roomId, roomEmitter);
+            if (!autoCheck.autoEnded) {
+              scheduleAutoNextPlayer(roomId, roomEmitter, 1500);
+            }
+          }
+        } else if (result?.auction) {
+          io.to(String(roomId)).emit('auction:rtm-state', {
+            auction: result.auction,
+            serverNow: Date.now()
+          });
+        }
+
+        if (typeof ack === 'function') {
+          ack({ ok: true, data: result });
+        }
+      } catch (err) {
+        if (typeof ack === 'function') {
+          ack({ ok: false, error: err?.message || 'RTM action failed' });
         }
       }
     });

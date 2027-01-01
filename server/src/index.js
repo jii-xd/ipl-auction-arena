@@ -3,6 +3,8 @@ import { Server } from 'socket.io';
 import { createApp } from './app.js';
 import { connectDB } from './config/db.js';
 import { env } from './config/env.js';
+import { syncMasterPlayersCatalog } from './config/samplePlayers.js';
+import { Player } from './models/index.js';
 import { attachSocketHandlers } from './socket/index.js';
 import { startAutoAuctionLoop } from './services/auctionService.js';
 
@@ -11,6 +13,7 @@ if (!env.jwtSecret) {
 }
 
 await connectDB(env.mongoUri);
+await syncMasterPlayersCatalog(Player);
 
 const emitterRef = { emitRoomState: () => {} };
 const app = createApp({ emitter: emitterRef });
