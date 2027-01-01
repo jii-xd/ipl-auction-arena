@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import mongoose from 'mongoose';
 import { LAKH } from './constants.js';
 import { parseCSV } from '../utils/csvXlsx.js';
 
@@ -86,6 +87,28 @@ export function getSamplePlayers500() {
 export async function syncMasterPlayersCatalog(PlayerModel) {
   const allPlayers = getSamplePlayers500();
   if (!allPlayers.length) return;
+  const validNames = allPlayers.map((p) => p.name);
+
+  // Remove any stale extra seeded players outside the 272-player Excel set catalog
+  const stalePlayers = await PlayerModel.find({
+    sampleStats: true,
+    name: { $nin: validNames }
+  })
+    .select('_id')
+    .lean();
+
+  if (stalePlayers.length) {
+    const staleIds = stalePlayers.map((p) => p._id);
+    const PoolModel = mongoose.models.AuctionPool;
+    if (PoolModel) {
+      await PoolModel.deleteMany({
+        player: { $in: staleIds },
+        status: { $in: ['pool', 'available', 'removed'] }
+      });
+    }
+    await PlayerModel.deleteMany({ _id: { $in: staleIds } });
+  }
+
   await PlayerModel.bulkWrite(
     allPlayers.map((p) => ({
       updateOne: {

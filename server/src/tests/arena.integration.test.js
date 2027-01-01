@@ -67,7 +67,7 @@ before(async () => {
     AuditLog.deleteMany({})
   ]);
 
-  const emitterRef = { emitRoomState: () => {} };
+  const emitterRef = { emitRoomState: () => { } };
   const app = createApp({ emitter: emitterRef });
   server = http.createServer(app);
   ioServer = new SocketIOServer(server, {
@@ -599,11 +599,11 @@ test('guest players can join by room code without login, claim an available team
 
   const hostSnap = (await req(`/rooms/${room._id}`, { token: hostToken })).data;
   assert.equal(hostSnap.franchises.length, 10);
-  assert.equal(hostSnap.players.length, 500);
+  assert.equal(hostSnap.players.length, 272);
   const poolSquad = hostSnap.players.filter((p) => p.status === 'pool');
   const mainPool = hostSnap.players.filter((p) => p.status === 'available');
-  assert.equal(poolSquad.length, 241);
-  assert.equal(mainPool.length, 259);
+  assert.equal(poolSquad.length, 236);
+  assert.equal(mainPool.length, 36);
 
   // Organizer conducts the auction and cannot claim a franchise
   const orgClaimAttempt = await req(`/rooms/${room._id}/franchises/${hostSnap.franchises[0]._id}/claim`, {
@@ -644,7 +644,7 @@ test('guest players can join by room code without login, claim an available team
 
   // Alice selects a retention player from CSK's current squad
   const cskPlayers = snap.players.filter((p) => p.previousFranchise === 'CSK');
-  assert.equal(cskPlayers.length, 26);
+  assert.equal(cskPlayers.length, 25);
   const cskRetain = await req(`/rooms/${room._id}/retention`, {
     method: 'POST',
     token: g1.data.token,

@@ -64,10 +64,10 @@ if (existingRoom) {
 }
 
 // Start ARENA25 in retention phase with all 10 IPL franchises unclaimed,
-// first 241 current-squad players loaded into 'pool' (retention & RTM eligible),
-// and remaining 259 players loaded into 'available' auction pool.
+// 236 current-squad players loaded into 'pool' (retention & RTM eligible),
+// and remaining 36 players loaded into 'available' auction pool (272 total Excel set players).
 const room = await AuctionRoom.create({
-  name: 'IPL Auction Arena · 500-Player Mock',
+  name: 'IPL Auction Arena · 272-Player Mock',
   code: 'ARENA25',
   inviteToken: crypto.createHash('sha256').update('ARENA25-INVITE').digest('hex').slice(0, 24),
   isPublic: true,
